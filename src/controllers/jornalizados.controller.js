@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import Jornalizado from "../models/Jornalizado.js";
 import Personal from "../models/Personal.js";
 import { CLAVES, POR_DEFECTO } from "../models/Establecimiento.js";
-import { calcularTotalHoras, tramosSeSolapan } from "./partes.controller.js";
+import { calcularTotalHoras, tramosSeSolapan, minutosDelTramo } from "./partes.controller.js";
 
 /**
  * Los jornalizados de un campo (02/11/2026): una fila por persona y día con el
@@ -28,20 +28,24 @@ const HORARIOS = ["horaIngreso", "horaEgreso", "horaIngreso2", "horaEgreso2"];
 const conPersona = (consulta) => consulta.populate({ path: "persona", select: "apellidoNombre legajo" });
 
 const esProvisorio = (body) => body.provisorio === true || body.provisorio === "true";
-const esColchonHs = (body) => body.colchonHs === true || body.colchonHs === "true";
 const diaDe = (fecha) => (fecha ? new Date(fecha).toISOString().slice(0, 10) : "");
 
 // Lo que se guarda, ya validado. Devuelve { error } o { datos }.
-const armarDatos = (body) => {
+// Las horas de un tramo, redondeadas a 2 decimales como calcularTotalHoras.
+const horasDelTramo = (ingreso, egreso) => Math.round((minutosDelTramo(ingreso, egreso) / 60) * 100) / 100;
+
+const armarDatos = (body, establecimiento) => {
   const provisorio = esProvisorio(body);
   const dia = String(body.fecha || "").slice(0, 10);
   const falta = [];
   if (!DIA.test(dia)) falta.push("la fecha");
   if (!body.persona) falta.push("el personal");
 
-  // Colch. Hs. solo en Berdina (08/11/2026): en San Pablo queda apagado.
-  const colchonHs = esColchonHs(body) && establecimientoDe(body.establecimiento) !== "san-pablo";
-  const datos = { fecha: new Date(dia), persona: body.persona, provisorio, colchonHs };
+  // Colchón de horas solo en Berdina. Desde el 30/11/2026 el segundo tramo
+  // de Berdina es el colchón: no suma al total del día, va a horasColchon y
+  // Colch. Hs. se prende solo cuando hay horas. En San Pablo queda apagado.
+  const conColchon = establecimiento !== "san-pablo";
+  const datos = { fecha: new Date(dia), persona: body.persona, provisorio, colchonHs: false };
   for (const campo of HORARIOS) {
     const valor = String(body[campo] || "").trim();
     if (valor && !HORA.test(valor)) return { error: "Hay un horario que no es una hora (HH:mm)" };
@@ -54,17 +58,28 @@ const armarDatos = (body) => {
       (datos.horaIngreso && datos.horaEgreso) || (datos.horaIngreso2 && datos.horaEgreso2);
     if (!tramoCompleto) falta.push("un horario completo (entrada y salida)");
     if (!datos.tarea) falta.push("la tarea realizada");
-  } else if (datos.colchonHs && !datos.tarea) {
+  } else if (conColchon && datos.horaIngreso2 && !datos.tarea) {
     // Con Colch. Hs. la tarea realizada va siempre, como las observaciones
     // en los partes (08/11/2026).
-    falta.push("la tarea realizada (con Colch. Hs. es obligatoria)");
+    falta.push("la tarea realizada (con colchón de horas es obligatoria)");
   }
   if (falta.length) return { error: `Falta ${falta.join(", ")}` };
 
   if (!provisorio && tramosSeSolapan(datos)) {
-    return { error: "El segundo tramo se pisa con el primero: la Entrada 2 tiene que ser posterior a la Salida 1" };
+    return {
+      error: conColchon
+        ? "El colchón se pisa con el horario: la entrada del colchón tiene que ser posterior a la Salida"
+        : "El segundo tramo se pisa con el primero: la Entrada 2 tiene que ser posterior a la Salida 1",
+    };
   }
-  datos.totalHoras = calcularTotalHoras(datos);
+  if (conColchon) {
+    datos.totalHoras = horasDelTramo(datos.horaIngreso, datos.horaEgreso);
+    datos.horasColchon = horasDelTramo(datos.horaIngreso2, datos.horaEgreso2);
+    datos.colchonHs = datos.horasColchon > 0;
+  } else {
+    datos.totalHoras = calcularTotalHoras(datos);
+    datos.horasColchon = 0;
+  }
   if (!mongoose.isValidObjectId(datos.persona)) return { error: "Ese personal no existe" };
   return { datos };
 };
@@ -125,9 +140,9 @@ export const getAll = async (req, res) => {
 
 export const create = async (req, res) => {
   try {
-    const { error, datos } = armarDatos(req.body);
-    if (error) return res.status(400).json({ error });
     const establecimiento = establecimientoDe(req.body.establecimiento);
+    const { error, datos } = armarDatos(req.body, establecimiento);
+    if (error) return res.status(400).json({ error });
     // Con un día en provisorio no se le carga otro, sea provisorio o completo.
     const [persona, pendiente] = await Promise.all([
       buscarPersona(datos.persona),
@@ -144,16 +159,16 @@ export const create = async (req, res) => {
 
 export const update = async (req, res) => {
   try {
-    const { error, datos } = armarDatos(req.body);
-    if (error) return res.status(400).json({ error });
+    // Manda el campo guardado (de él depende el colchón): se busca junto con
+    // la persona y recién después se arma lo que se guarda.
     const [persona, anterior] = await Promise.all([
-      buscarPersona(datos.persona),
+      mongoose.isValidObjectId(req.body.persona) ? buscarPersona(req.body.persona) : null,
       Jornalizado.findById(req.params.id).select("establecimiento fecha persona").lean(),
     ]);
     if (!anterior) return res.status(404).json({ error: "No existe ese jornalizado" });
+    const { error, datos } = armarDatos(req.body, anterior.establecimiento);
+    if (error) return res.status(400).json({ error });
     if (!persona) return res.status(400).json({ error: "Ese personal no existe" });
-    // Manda el campo guardado: en San Pablo no hay Colch. Hs.
-    if (anterior.establecimiento === "san-pablo") datos.colchonHs = false;
 
     // Corregir uno completo de otro día sin cambiarle la fecha ni la persona
     // no es cargar un día: se deja, como en los partes.

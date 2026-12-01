@@ -111,11 +111,23 @@ export const getHistorialPorColectivo = async (req, res) => {
 // Kilometraje vigente por CC. A diferencia de los tractores no hay visitas ni
 // partes de reparacion de donde inferirlo: sale de los services cargados y de
 // las lecturas manuales, y la carga manual manda porque es una confirmacion.
-export const calcularUltimosKilometrajes = async ({ incluirManuales = true } = {}) => {
+// hastas (30/11/2026, Dashboard): lista de días "AAAA-MM-DD"; devuelve un mapa
+// por día con las lecturas hasta ese día inclusive. La base se lee una vez.
+export const calcularUltimosKilometrajes = async ({ incluirManuales = true, hastas = null } = {}) => {
+  const [services, manuales] = await Promise.all([
+    ServiceColectivo.find().sort({ fecha: -1, createdAt: -1 }),
+    incluirManuales
+      ? KilometroColectivo.find().populate("colectivo", "cc").sort({ fecha: -1, createdAt: -1 })
+      : [],
+  ]);
+
+  const armar = (hasta) => {
   const mapa = {};
 
   const registrar = (ccRaw, kmRaw, fechaStr, origen, forzar = false) => {
     if (!ccRaw || kmRaw === null || kmRaw === undefined || kmRaw === "") return;
+    // Lo cargado después de ese día todavía no existía.
+    if (hasta && fechaStr > hasta) return;
     const match = String(kmRaw).trim().match(/[\d]+(?:[.,]\d+)?/);
     if (!match) return;
     const num = parseFloat(match[0].replace(",", "."));
@@ -164,16 +176,11 @@ export const calcularUltimosKilometrajes = async ({ incluirManuales = true } = {
   const soloDia = (f) =>
     f ? (typeof f === "string" ? f.split("T")[0] : f.toISOString().split("T")[0]) : "";
 
-  const services = await ServiceColectivo.find().sort({ fecha: -1, createdAt: -1 });
   services.forEach((s) => {
     if (s.cc && typeof s.kilometraje === "number") {
       registrar(s.cc, s.kilometraje, soloDia(s.fecha), "service");
     }
   });
-
-  const manuales = incluirManuales
-    ? await KilometroColectivo.find().populate("colectivo", "cc").sort({ fecha: -1, createdAt: -1 })
-    : [];
 
   manuales.forEach((k) => {
     const cc = k.cc || k.colectivo?.cc;
@@ -183,6 +190,9 @@ export const calcularUltimosKilometrajes = async ({ incluirManuales = true } = {
   });
 
   return mapa;
+  };
+
+  return hastas ? hastas.map(armar) : armar(null);
 };
 
 // Mismo mapa que expone el endpoint, reutilizable desde otros controladores.

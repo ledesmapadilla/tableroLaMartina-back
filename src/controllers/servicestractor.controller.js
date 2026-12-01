@@ -12,7 +12,7 @@ import {
 
 // Le suma a cada service las horas acumuladas de los horómetros anteriores.
 // El preventivo tiene que comparar acumuladas contra acumuladas.
-const conAcumuladas = async (registros) => {
+export const conAcumuladas = async (registros) => {
   const cambios = await mapaDeCambios();
   if (!cambios.size) {
     return registros.map((r) => ({ ...r, acumuladas: r.horometro, numeroHorometro: 1 }));
@@ -133,12 +133,23 @@ export const getHistorialPorTractor = async (req, res) => {
 
 // incluirManuales:false devuelve el horometro que estaba vigente antes de
 // cualquier carga manual (lo que la pantalla mostraba como "Horometro actual").
-export const calcularUltimosHorometros = async ({ incluirManuales = true } = {}) => {
-    const visitas = await Visita.find({
-      horometro: { $exists: true, $ne: "" },
-    }).sort({ fecha: -1, createdAt: -1 });
-
-    const horometrosMap = {};
+//
+// hastas (30/11/2026, Dashboard): una lista de días "AAAA-MM-DD". Devuelve un
+// mapa por cada uno, con las lecturas hasta ese día inclusive: cómo estaba el
+// horómetro ese día. La base se lee una sola vez para todos.
+export const calcularUltimosHorometros = async ({ incluirManuales = true, hastas = null } = {}) => {
+    // Todas las fuentes de lecturas, una vez.
+    const [visitas, services, trabajos, manuales] = await Promise.all([
+      Visita.find({ horometro: { $exists: true, $ne: "" } }).sort({ fecha: -1, createdAt: -1 }),
+      // Los asentados solo para el control de services no son el horómetro actual.
+      ServiceTractor.find({ soloControl: { $ne: true } }).sort({ fecha: -1, createdAt: -1 }),
+      TrabajoTractor.find({ horometro: { $exists: true, $ne: "" } })
+        .populate("tractor", "cc")
+        .sort({ fecha: -1, createdAt: -1 }),
+      incluirManuales
+        ? HorometroTractor.find().populate("tractor", "cc").sort({ fecha: -1, createdAt: -1 })
+        : [],
+    ]);
 
     // Los cambios de horómetro de cada tractor, por cada forma de escribir su
     // CC. Las lecturas se comparan en horas acumuladas (28/10/2026): después
@@ -157,8 +168,14 @@ export const calcularUltimosHorometros = async ({ incluirManuales = true } = {})
       }
     }
 
+    // El mapa a un día (o a hoy, con hasta null).
+    const armar = (hasta) => {
+    const horometrosMap = {};
+
     const registrarHorometro = (ccRaw, horoRaw, fechaStr, origen, forzar = false) => {
       if (!ccRaw) return;
+      // Lo cargado después de ese día todavía no existía.
+      if (hasta && fechaStr > hasta) return;
       // Un 0 solo vale si se cargó a mano: es el horómetro nuevo después de un
       // cambio. En el resto es relleno (los services de observación se guardan
       // con horómetro 0) y no tiene que pisar nada.
@@ -270,20 +287,12 @@ export const calcularUltimosHorometros = async ({ incluirManuales = true } = {})
       }
     });
 
-    // Los asentados solo para el control de services no son el horómetro actual.
-    const services = await ServiceTractor.find({ soloControl: { $ne: true } }).sort({ fecha: -1, createdAt: -1 });
     services.forEach((s) => {
       if (s.cc && typeof s.horometro === "number") {
         const fechaStr = s.fecha ? (typeof s.fecha === "string" ? s.fecha.split("T")[0] : s.fecha.toISOString().split("T")[0]) : "";
         registrarHorometro(s.cc, s.horometro, fechaStr, "service");
       }
     });
-
-    const trabajos = await TrabajoTractor.find({
-      horometro: { $exists: true, $ne: "" },
-    })
-      .populate("tractor", "cc")
-      .sort({ fecha: -1, createdAt: -1 });
 
     trabajos.forEach((t) => {
       const cc = t.tractor?.cc || t.cc;
@@ -292,12 +301,6 @@ export const calcularUltimosHorometros = async ({ incluirManuales = true } = {})
         registrarHorometro(cc, t.horometro, fechaStr, "reparacion");
       }
     });
-
-    const manuales = incluirManuales
-      ? await HorometroTractor.find()
-          .populate("tractor", "cc")
-          .sort({ fecha: -1, createdAt: -1 })
-      : [];
 
     manuales.forEach((h) => {
       const cc = h.cc || h.tractor?.cc;
@@ -330,6 +333,9 @@ export const calcularUltimosHorometros = async ({ incluirManuales = true } = {})
   }
 
   return horometrosMap;
+    };
+
+    return hastas ? hastas.map(armar) : armar(null);
 };
 
 // Mismo mapa que expone el endpoint, reutilizable desde otros controladores.

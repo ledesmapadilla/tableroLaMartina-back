@@ -42,6 +42,7 @@ import stockRouter from "./stock.routes.js";
 // las de arriba; los centros de costo son la unica ruta comun y la sirve el
 // controlador del Tablero, que ya maneja el padron unificado.
 import authRouter from "./auth.routes.js";
+import dashboardRouter from "./dashboard.routes.js";
 import usuariosRouter from "./usuario.routes.js";
 import proveedoresRouter from "./proveedor.routes.js";
 import berdinaPedidosRouter from "./berdinaPedido.routes.js";
@@ -231,5 +232,8 @@ router.post("/registro/vista", registrarVista);
 
 // El registro de cambios: solo lo mira el superadmin.
 router.use("/registro", soloRoles("superadmin"), registroRouter);
+
+// El Dashboard (30/11/2026): solo lecturas y solo el superadmin.
+router.use("/dashboard", soloRoles("superadmin"), dashboardRouter);
 
 export default router;

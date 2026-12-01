@@ -79,7 +79,7 @@ const aMinutos = (hora) => {
 
 // Los minutos de un tramo. Si el egreso es anterior al ingreso el turno cruzó
 // la medianoche (22:00 → 06:00 son 8 horas, no -16).
-const minutosDelTramo = (horaIngreso, horaEgreso) => {
+export const minutosDelTramo = (horaIngreso, horaEgreso) => {
   const ingreso = aMinutos(horaIngreso);
   const egreso = aMinutos(horaEgreso);
   if (ingreso === null || egreso === null) return 0;
