@@ -80,13 +80,24 @@ export const nombresCitrusvil = async () => {
  * que vienen en el Excel) más las agregadas a mano, sin repetir: dos escritas
  * distinto pero con la misma clave son una sola, con el nombre que manda
  * (nombresCitrusvil).
- * → [{ nombre, unidad, origen: "excel" | "agregada", _id? }]
+ *
+ * Desde el 03/12/2026 cada una de los Excel trae `desde`: el primer mes
+ * (AAAAMM) en que vino. Con el mes `k` solo salen las que ya vinieron en ese
+ * mes o antes: una tarea nueva del Excel queda dada de alta de su mes en
+ * adelante, y los meses anteriores no la ven.
+ * → [{ nombre, unidad, origen: "excel" | "agregada", desde?, _id? }]
  */
-const listarCitrusvil = async () => {
+const listarCitrusvil = async (k = null) => {
   const [deExcel, agregadas, nombres, extras] = await Promise.all([
     FilaContable.aggregate([
       { $match: { tarea: { $nin: [null, ""] } } },
-      { $group: { _id: "$tarea", unidad: { $first: "$unidad" } } },
+      {
+        $group: {
+          _id: "$tarea",
+          unidad: { $first: "$unidad" },
+          desde: { $min: { $add: [{ $multiply: ["$anio", 100] }, "$mes"] } },
+        },
+      },
     ]),
     TareaCitrusvil.find({}).select("nombre unidad").lean(),
     nombresCitrusvil(),
@@ -101,16 +112,24 @@ const listarCitrusvil = async () => {
     ...(u && !unidadConocida(u, extras) ? { unidadNueva: true } : {}),
   });
   for (const t of deExcel) {
-    const k = clave(t._id);
-    if (!k || porClave.has(k)) continue;
-    porClave.set(k, { nombre: nombres.get(k) || t._id, ...conUnidad(t.unidad), origen: "excel" });
+    const c = clave(t._id);
+    if (!c) continue;
+    const ya = porClave.get(c);
+    // Escrita de varias formas: vale el primer mes de cualquiera de ellas.
+    if (ya) {
+      if (t.desde < ya.desde) ya.desde = t.desde;
+      continue;
+    }
+    porClave.set(c, { nombre: nombres.get(c) || t._id, ...conUnidad(t.unidad), origen: "excel", desde: t.desde });
   }
   for (const a of agregadas) {
-    const k = clave(a.nombre);
-    if (!k || porClave.has(k)) continue;
-    porClave.set(k, { _id: a._id, nombre: nombres.get(k) || a.nombre, ...conUnidad(a.unidad), origen: "agregada" });
+    const c = clave(a.nombre);
+    if (!c || porClave.has(c)) continue;
+    porClave.set(c, { _id: a._id, nombre: nombres.get(c) || a.nombre, ...conUnidad(a.unidad), origen: "agregada" });
   }
-  return [...porClave.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  return [...porClave.values()]
+    .filter((t) => !k || t.desde == null || t.desde <= k)
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 };
 
 /**
@@ -194,7 +213,7 @@ export const getEquivalencias = async (req, res) => {
   try {
     const [crudas, citrusvil, costos, unidades, multiplicadores] = await Promise.all([
       EquivalenciaTarea.find({}).select("tarea citrusvil vigencias observaciones").lean(),
-      liviano ? [] : listarCitrusvil(),
+      liviano ? [] : listarCitrusvil(k),
       EquivalenciaCostos.find({}).select("nombre tareas alquiler alquileres").lean(),
       liviano ? null : estadoUnidades(),
       MultiplicadorCitrusvil.find({}).select("nombre factor").lean(),
