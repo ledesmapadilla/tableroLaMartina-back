@@ -265,7 +265,11 @@ export const updateChequeo = async (req, res) => {
     // El peso de la tarea en su sistema (21/10/2026). En General se carga y
     // la réplica de abajo lo copia a las Manitou. En una Manitou se cambia
     // solo para esa máquina y queda propio; vacío ahí vuelve al de General.
+    // Solo el superadmin lo cambia (04/12/2026), en General y en cada unidad.
     if ("peso" in body) {
+      if (req.usuario?.rol !== "superadmin") {
+        return res.status(403).json({ error: "El peso de la tarea lo cambia solo el superadministrador" });
+      }
       const v = body.peso;
       const peso = v === "" || v === null || v === undefined ? null : Number(v);
       if (peso !== null && (!Number.isFinite(peso) || peso < 0 || peso > 100)) {
