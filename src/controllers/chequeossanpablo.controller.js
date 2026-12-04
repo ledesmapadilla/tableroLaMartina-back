@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import ChequeoSanPablo from "../models/ChequeoSanPablo.js";
 import SanPabloPedido from "../models/SanPabloPedido.js";
 import PresupuestoReparacion from "../models/PresupuestoReparacion.js";
@@ -8,6 +9,7 @@ import EstadoManitou, { ESTADOS_MANITOU } from "../models/EstadoManitou.js";
 import PesosManitou, { PesosTolva } from "../models/PesosManitou.js";
 import FechaLimiteManitou, { FechaLimiteTolva } from "../models/FechaLimiteManitou.js";
 import FechaLimiteEscaleras from "../models/FechaLimiteEscaleras.js";
+import EstadoGeneralCarro from "../models/EstadoGeneralCarro.js";
 import {
   SECCIONES_MANITOU,
   SECCION_GENERAL,
@@ -256,7 +258,7 @@ export const updateChequeo = async (req, res) => {
     const body = req.body;
     // En General solo el ítem y su descripción; en una Manitou todo menos eso.
     const general = esGeneral(fila);
-    if (general && ["chequeado", "problema", "tarea", "reparaciones", "no_aplica", "avance"].some((c) => c in body)) {
+    if (general && ["chequeado", "problema", "tarea", "reparaciones", "no_aplica", "avance", "observaciones"].some((c) => c in body)) {
       return res.status(400).json({ error: SOLO_UNIDAD });
     }
     if (!general && ("item" in body || "descripcion" in body)) return res.status(400).json({ error: SOLO_GENERAL });
@@ -286,6 +288,12 @@ export const updateChequeo = async (req, res) => {
       return res.status(400).json({ error: "Esta tarea no aplica a esta unidad" });
     }
     if ("descripcion" in body) fila.descripcion = limpiar(body.descripcion);
+    // Las observaciones de la planilla de Reunión (03/12/2026).
+    if ("observaciones" in body) {
+      const obs = limpiar(body.observaciones);
+      if (obs.length > 1000) return res.status(400).json({ error: "Las observaciones no pueden pasar de 1000 caracteres" });
+      fila.observaciones = obs;
+    }
     // Las reparaciones van como lista entera, sin las que no tienen trabajo a
     // realizar. El problema se sacó (20/11/2026) y se borra al guardar; la que
     // tenía solo problema lo pasa al trabajo para no perderse.
@@ -679,6 +687,131 @@ export const getEstadosManitou = async (req, res) => {
     res.json(await EstadoManitou.find({ cosecha }).select("seccion estado orden").lean());
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+};
+
+/**
+ * GET /ingresos-sanpablo/reunion?cosecha (03/12/2026): la planilla del botón
+ * de Reunión. Los equipos marcados "En reparación" (Manitou y tolvas) con sus
+ * tareas sin completar: las que aplican y no llegan al 100%. Sin % cargado
+ * cuenta el OK, como en el avance de las tarjetas.
+ * Los carros (porta escaleras, bines y bolsones del padrón, sin el S/N) van
+ * todos, con una sola tarea: "Estado general" (EstadoGeneralCarro).
+ * → { equipos: [{ seccion, familia: "manitou" | "tolva", nombre, tareas: [{ _id,
+ *      sistema, item, descripcion, avance, observaciones }] }],
+ *     carros: [{ _id, cc, equipo, avance, observaciones }] }
+ */
+export const getReunion = async (req, res) => {
+  try {
+    const cosecha = Number(req.query.cosecha);
+    if (!Number.isInteger(cosecha) || cosecha < 2026) return res.status(400).json({ error: "Cosecha inválida" });
+    const [estados, carros] = await Promise.all([
+      EstadoManitou.find({ cosecha, estado: "reparacion" }).select("seccion").lean(),
+      carrosReunion(cosecha),
+    ]);
+    const secciones = estados.map((e) => e.seccion).filter((s) => esSeccion(s) && !esSeccionGeneral(s));
+    if (!secciones.length) return res.json({ equipos: [], carros });
+    const idsTolva = secciones.map(tolvaDeSeccion).filter(Boolean);
+    const [filas, tolvas] = await Promise.all([
+      ChequeoSanPablo.find({ cosecha, seccion: { $in: secciones }, no_aplica: { $ne: true } })
+        .select("seccion sistema item descripcion avance chequeado observaciones")
+        .sort({ createdAt: 1 })
+        .lean(),
+      idsTolva.length ? CentroCosto.find({ _id: { $in: idsTolva } }).select("cc").lean() : [],
+    ]);
+    const ccTolva = new Map(tolvas.map((t) => [String(t._id), t.cc]));
+    const equipos = secciones
+      .map((seccion) => {
+        const tolva = tolvaDeSeccion(seccion);
+        // Una tolva que ya no está en el padrón no se muestra.
+        if (tolva && !ccTolva.has(tolva)) return null;
+        const orden = sistemasDe(seccion);
+        const tareas = filas
+          .filter((f) => f.seccion === seccion)
+          .map((f) => ({ ...f, avance: f.avance ?? (f.chequeado ? 100 : null) }))
+          .filter((f) => (f.avance ?? 0) < 100)
+          .sort((a, b) => orden.indexOf(a.sistema) - orden.indexOf(b.sistema))
+          .map(({ _id, sistema, item, descripcion, avance, observaciones }) => ({
+            _id,
+            sistema,
+            item,
+            descripcion: descripcion || "",
+            avance,
+            observaciones: observaciones || "",
+          }));
+        return tolva
+          ? { seccion, familia: "tolva", nombre: `Tolva ${ccTolva.get(tolva)}`, unidad: ccTolva.get(tolva), tareas }
+          : { seccion, familia: "manitou", nombre: `Manitou ${unidadDeSeccion(seccion)}`, unidad: unidadDeSeccion(seccion), tareas };
+      })
+      .filter(Boolean)
+      .sort((a, b) =>
+        a.familia !== b.familia ? (a.familia === "manitou" ? -1 : 1) : String(a.unidad).localeCompare(String(b.unidad), "es", { numeric: true })
+      );
+    res.json({ equipos, carros });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// Los carros de la planilla de Reunión, en este orden de tipos.
+const EQUIPOS_CARRO = ["Carro porta escaleras", "Carro porta bines", "Carro porta bolsones"];
+
+// Los carros del padrón (sin el S/N) con su estado general en la cosecha,
+// por tipo y por número (el 8C después del 8).
+const carrosReunion = async (cosecha) => {
+  const [carros, estados] = await Promise.all([
+    CentroCosto.find({ equipo: { $in: EQUIPOS_CARRO } }).select("cc equipo").lean(),
+    EstadoGeneralCarro.find({ cosecha }).select("carro avance observaciones").lean(),
+  ]);
+  const porCarro = new Map(estados.map((e) => [String(e.carro), e]));
+  return carros
+    .filter((c) => String(c.cc || "").trim().toUpperCase() !== "S/N")
+    .sort(
+      (a, b) =>
+        EQUIPOS_CARRO.indexOf(a.equipo) - EQUIPOS_CARRO.indexOf(b.equipo) ||
+        String(a.cc).localeCompare(String(b.cc), "es", { numeric: true, sensitivity: "base" })
+    )
+    .map((c) => {
+      const e = porCarro.get(String(c._id));
+      return { _id: c._id, cc: c.cc, equipo: c.equipo, avance: e?.avance ?? null, observaciones: e?.observaciones || "" };
+    });
+};
+
+/**
+ * PUT /ingresos-sanpablo/reunion/carros/:carro  { cosecha, avance?, observaciones? }
+ * El estado general de un carro en la planilla de Reunión (03/12/2026).
+ * El avance vacío lo borra.
+ */
+export const saveEstadoGeneralCarro = async (req, res) => {
+  try {
+    const cosecha = Number(req.body.cosecha);
+    if (!Number.isInteger(cosecha) || cosecha < 2026) return res.status(400).json({ error: "Cosecha inválida" });
+    const { carro } = req.params;
+    if (!mongoose.isValidObjectId(carro)) return res.status(400).json({ error: "Carro inválido" });
+    const cc = await CentroCosto.findById(carro).select("equipo").lean();
+    if (!cc || !EQUIPOS_CARRO.includes(cc.equipo)) return res.status(404).json({ error: "El carro no existe" });
+    const datos = {};
+    if ("avance" in req.body) {
+      const v = req.body.avance;
+      const avance = v === "" || v === null || v === undefined ? null : Number(v);
+      if (avance !== null && (!Number.isFinite(avance) || avance < 0 || avance > 100)) {
+        return res.status(400).json({ error: "El avance va de 0 a 100" });
+      }
+      datos.avance = avance === null ? null : Math.round(avance * 10) / 10;
+    }
+    if ("observaciones" in req.body) {
+      const obs = limpiar(req.body.observaciones);
+      if (obs.length > 1000) return res.status(400).json({ error: "Las observaciones no pueden pasar de 1000 caracteres" });
+      datos.observaciones = obs;
+    }
+    const doc = await EstadoGeneralCarro.findOneAndUpdate(
+      { cosecha, carro },
+      { $set: datos },
+      { upsert: true, returnDocument: "after", runValidators: true }
+    ).lean();
+    res.json({ avance: doc.avance, observaciones: doc.observaciones });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
   }
 };
 

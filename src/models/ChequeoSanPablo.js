@@ -89,6 +89,9 @@ const ChequeoSanPabloSchema = new Schema(
     // taller a mano en la columna que antes era el círculo de OK. Null sin
     // cargar. Al guardarlo, el OK (`chequeado`) queda en 100% sí y si no, no.
     avance: { type: Number, min: [0, "El avance va de 0 a 100"], max: [100, "El avance va de 0 a 100"], default: null },
+    // Lo que se anota de la tarea en la planilla de Reunión (03/12/2026),
+    // solo en cada unidad. No sale de General, así que la réplica no la toca.
+    observaciones: { type: String, trim: true, default: "" },
     tarea: { type: String, enum: ["ok", "x", null], default: null },
     // El problema de antes, uno solo con la x (tarea). Las filas viejas se
     // pasan a `problemas` la primera vez que se tocan.

@@ -34,6 +34,8 @@ import {
   savePesosManitou,
   getFechaLimiteManitou,
   saveFechaLimiteManitou,
+  getReunion,
+  saveEstadoGeneralCarro,
 } from "../controllers/chequeossanpablo.controller.js";
 
 const router = Router();
@@ -63,6 +65,9 @@ router.put("/pesos-manitou", savePesosManitou);
 // Para cuándo tienen que estar reparadas, por cosecha (28/10/2026).
 router.get("/fecha-limite-manitou", getFechaLimiteManitou);
 router.put("/fecha-limite-manitou", saveFechaLimiteManitou);
+// La planilla del botón de Reunión (03/12/2026).
+router.get("/reunion", getReunion);
+router.put("/reunion/carros/:carro", saveEstadoGeneralCarro);
 router.get("/chequeos", getChequeos);
 router.get("/chequeos/real", getGastoReal);
 router.post("/chequeos", createChequeo);
