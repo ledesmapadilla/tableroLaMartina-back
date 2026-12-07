@@ -734,15 +734,20 @@ export const getStockInicial = async (req, res) => {
   }
 };
 
-// Quien puede corregir un stock ya cargado, el inicial y los litros de una
+// Quien puede corregir los litros ya cargados de una
 // auditoría (27/10/2026): solo el comprador, y Nacho (el superadmin de usuario
 // "nacho"), que puede todo. Copia de puedeCorregirStock en
 // TableroFront/src/components/compras/GasoilAuditorias.jsx.
 const corrigeStock = (usuario) =>
   usuario?.rol === "comprador" || (usuario?.rol === "superadmin" && usuario?.usuario === "nacho");
 
+// El stock inicial ya cargado lo corrige solo el superadmin (07/12/2026).
+// Copia de puedeCorregirStockInicial en
+// TableroFront/src/components/compras/GasoilAuditorias.jsx.
+const corrigeStockInicial = (usuario) => usuario?.rol === "superadmin";
+
 // Cargar el stock inicial de un campo (crea o pisa). Una vez cargado no se
-// corrige (21/10/2026), salvo el comprador y Nacho (corrigeStock); los demás
+// corrige (21/10/2026), salvo el superadmin (corrigeStockInicial); los demás
 // solo cambian la foto. El
 // encargado, solo el de su taller.
 export const guardarStockInicial = async (req, res) => {
@@ -752,7 +757,7 @@ export const guardarStockInicial = async (req, res) => {
     const tipo = tipoValido(campo, req.query.tipo, res);
     if (!tipo) return;
     if (!esSuCampo(req, res, campo)) return;
-    if (!corrigeStock(req.usuario) && (await StockInicialGasoil.exists({ campo, tipo: filtroTipo(tipo) }))) {
+    if (!corrigeStockInicial(req.usuario) && (await StockInicialGasoil.exists({ campo, tipo: filtroTipo(tipo) }))) {
       return res.status(409).json({ error: "El stock inicial ya está cargado y no se corrige" });
     }
 
