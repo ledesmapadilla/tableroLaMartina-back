@@ -104,6 +104,47 @@ const consumosPorDia = async (campo, tipo) =>
     },
   ]);
 
+/**
+ * Lo que entra en la cuenta desde el stock inicial (07/12/2026): lo que se
+ * escribió en el sistema después de cargar el stock, sin mirar de qué día es.
+ * Es la misma regla que entre una auditoría y la siguiente. Antes (28/10/2026)
+ * el stock era lo que había al cierre de su día y entraban los días
+ * siguientes.
+ *
+ * El momento de un consumo es su `combustibleEn` (o createdAt en los partes de
+ * antes) y el de un ingreso, su createdAt. Devuelve uno por uno, con el día:
+ * { consumos: [{ dia, momento, litros }], entradas: [...] }.
+ */
+const movimientosDesde = async (campo, tipo, momentoStock) => {
+  const desde = momentoStock.getTime();
+  const [partes, ingresos] = await Promise.all([
+    ParteDiario.find({
+      ...(await filtroConsumos(campo, tipo)),
+      $and: [{ $or: [{ combustibleEn: { $gt: momentoStock } }, { createdAt: { $gt: momentoStock } }] }],
+    })
+      .select("fecha combustible combTurbo combustibleEn createdAt")
+      .lean(),
+    IngresoGasoil.find({ campo, tipo: filtroTipo(tipo), createdAt: { $gt: momentoStock } })
+      .select("fecha litros createdAt")
+      .lean(),
+  ]);
+  const consumos = partes
+    .map((p) => ({
+      dia: claveDia(p.fecha),
+      momento: new Date(p.combustibleEn ?? p.createdAt).getTime(),
+      litros: (p.combustible || 0) + (p.combTurbo || 0),
+      combustible: p.combustible || 0,
+      combTurbo: p.combTurbo || 0,
+    }))
+    .filter((x) => x.momento > desde);
+  const entradas = ingresos.map((i) => ({ dia: claveDia(i.fecha), momento: new Date(i.createdAt).getTime(), litros: i.litros || 0 }));
+  return { consumos, entradas };
+};
+
+// El momento del stock inicial: el de la carga de los litros. Los cargados
+// antes del 27/10/2026 no lo tienen: el último cambio.
+const momentoDe = (stockInicial) => new Date(stockInicial.momento ?? stockInicial.updatedAt);
+
 // Los ingresos de un tanque, sumados por día: [{ _id: "AAAA-MM-DD", litros }].
 const ingresosPorDia = (campo, tipo) =>
   IngresoGasoil.aggregate([
@@ -139,7 +180,7 @@ export const getAll = async (req, res) => {
       consumosPorDia(campo, tipo),
       ingresosPorDia(campo, tipo),
       GasoilDia.find({ campo, tipo: filtroTipo(tipo) }).lean(),
-      StockInicialGasoil.findOne({ campo, tipo: filtroTipo(tipo) }).select("fecha litros").lean(),
+      StockInicialGasoil.findOne({ campo, tipo: filtroTipo(tipo) }).select("fecha litros momento updatedAt").lean(),
       AuditoriaGasoil.find({ "cargas.campo": campo }).select("cargas").lean(),
     ]);
     // La diferencia de cada auditoría, para su renglón de ajuste.
@@ -171,34 +212,100 @@ export const getAll = async (req, res) => {
       });
     }
     for (const i of ingresos) fila(i._id).ingreso = i.litros;
-    for (const g of cargados) Object.assign(fila(claveDia(g.fecha)), { observaciones: g.observaciones || "", _id: g._id });
-    // Y el de cada auditoría ya cargada en este campo (el día de la foto, su
-    // corte, como en el resultado): los litros medidos. Con dos el mismo día
-    // queda la última medición.
+    // Las medidas de las auditorías ya cargadas en este campo (el día de la
+    // foto, su corte, como en el resultado): los litros medidos. Con dos el
+    // mismo día queda la última medición.
     const momento = (c) => new Date(c.corte || c.fechaCarga);
     const medidas = auditorias
       .map((a) => a.cargas.find((c) => c.campo === campo && tipoDe(c) === tipo))
       .filter((c) => c && c.litros !== null && c.litros !== undefined && (c.corte || c.fechaCarga))
       .sort((a, b) => momento(a) - momento(b));
-    for (const c of medidas) fila(diaArgentina(momento(c))).auditoria = c.litros;
 
-    // Lo que entra en la cuenta desde el stock inicial (28/10/2026), por día:
-    // `consumoCuenta` e `ingresoCuenta`. El stock inicial es lo que hay al
-    // cierre de su día: entra todo lo de los días siguientes, y lo de ese día
-    // o antes no. Es la misma regla que las auditorías (resultadosAuditorias),
-    // así el saldo de arriba de la planilla coincide con lo que tendría que
-    // medir la auditoría. Sin stock inicial quedan en null y cuenta todo.
+    /*
+     * El stock inicial es un corte (07/12/2026), como la foto de una
+     * auditoría. Lo cargado hasta ese momento queda abajo, como estaba y
+     * fuera de la cuenta (`consumoCuenta` e `ingresoCuenta` en 0). Lo cargado
+     * después va arriba, en renglones propios (`trasStock`), aunque sea del
+     * mismo día o de antes: un día puede aparecer abajo y arriba. Entre los
+     * dos, el renglón del stock (en pantalla, con una línea negra encima).
+     * Es la misma regla que resultadosAuditorias, así el saldo de arriba de
+     * la planilla coincide con lo que tendría que medir la auditoría. Sin
+     * stock inicial no hay corte, los campos de la cuenta quedan en null y
+     * cuenta todo.
+     */
+    let arriba = [];
     if (stockInicial) {
+      const corte = momentoDe(stockInicial);
       const diaStock = claveDia(stockInicial.fecha);
-      for (const f of filas.values()) {
-        const entra = f.fecha > diaStock;
-        f.consumoCuenta = entra ? f.consumo || 0 : 0;
-        f.ingresoCuenta = entra ? f.ingreso || 0 : 0;
+      const { consumos, entradas } = await movimientosDesde(campo, tipo, corte);
+      const nuevas = new Map();
+      const nueva = (fecha) => {
+        if (!nuevas.has(fecha)) {
+          nuevas.set(fecha, {
+            fecha,
+            trasStock: true,
+            combustible: null,
+            combTurbo: null,
+            consumo: null,
+            ingreso: null,
+            consumoCuenta: 0,
+            ingresoCuenta: 0,
+            saldo: 0,
+            observaciones: "",
+            stockInicial: null,
+            auditoria: null,
+            _id: null,
+          });
+        }
+        return nuevas.get(fecha);
+      };
+      const mas = (a, b) => redondear((a || 0) + b);
+      for (const x of consumos) {
+        const n = nueva(x.dia);
+        n.combustible = mas(n.combustible, x.combustible);
+        n.combTurbo = mas(n.combTurbo, x.combTurbo);
+        n.consumo = mas(n.consumo, x.litros);
+        n.consumoCuenta = n.consumo;
       }
+      for (const x of entradas) {
+        const n = nueva(x.dia);
+        n.ingreso = mas(n.ingreso, x.litros);
+        n.ingresoCuenta = n.ingreso;
+      }
+      // Abajo queda lo de antes del corte: el total menos lo de arriba.
+      for (const f of filas.values()) {
+        const n = nuevas.get(f.fecha);
+        const menos = (a, b) => (a === null ? null : redondear(a - (b || 0)) || null);
+        if (n) {
+          f.combustible = menos(f.combustible, n.combustible);
+          f.combTurbo = menos(f.combTurbo, n.combTurbo);
+          f.consumo = menos(f.consumo, n.consumo);
+          f.ingreso = menos(f.ingreso, n.ingreso);
+        }
+        f.consumoCuenta = 0;
+        f.ingresoCuenta = 0;
+        if (f.consumo === null && f.ingreso === null) filas.delete(f.fecha);
+      }
+      // Las observaciones de un día van en su renglón de abajo; si no tiene, en
+      // el de arriba, o arriba en uno propio si el día es posterior al stock.
+      for (const g of cargados) {
+        const d = claveDia(g.fecha);
+        const destino = filas.get(d) || nuevas.get(d) || (d > diaStock ? nueva(d) : fila(d));
+        Object.assign(destino, { observaciones: g.observaciones || "", _id: g._id });
+      }
+      // La medida de una auditoría, del lado del corte en que cayó su foto.
+      for (const c of medidas) {
+        const d = diaArgentina(momento(c));
+        (momento(c) > corte ? nueva(d) : fila(d)).auditoria = c.litros;
+      }
+      arriba = [...nuevas.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+    } else {
+      for (const g of cargados) Object.assign(fila(claveDia(g.fecha)), { observaciones: g.observaciones || "", _id: g._id });
+      for (const c of medidas) fila(diaArgentina(momento(c))).auditoria = c.litros;
     }
 
-    // El saldo se acumula del más viejo al más nuevo.
-    const ordenadas = [...filas.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+    // El saldo se acumula del más viejo al más nuevo (abajo y después arriba).
+    const ordenadas = [...[...filas.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)), ...arriba];
     let saldo = 0;
     for (const f of ordenadas) {
       saldo += (f.ingreso || 0) - (f.consumo || 0);
@@ -206,15 +313,15 @@ export const getAll = async (req, res) => {
     }
 
     // El stock inicial (21/10/2026), el punto de partida de las auditorías,
-    // en un renglón solo con su fecha (28/10/2026): es lo que hay al cierre
-    // de ese día, así que va después de los consumos e ingresos del día y no
-    // se confunde con ellos. `esStock` lo distingue del renglón del día.
+    // en un renglón solo con su fecha (28/10/2026): entre lo de abajo y lo de
+    // arriba del corte. `esStock` lo distingue; `momento`, cuándo se cargó:
+    // desde ahí cuenta.
     if (stockInicial) {
       const diaStock = claveDia(stockInicial.fecha);
-      const despues = ordenadas.findIndex((f) => f.fecha > diaStock);
-      ordenadas.splice(despues === -1 ? ordenadas.length : despues, 0, {
+      ordenadas.splice(ordenadas.length - arriba.length, 0, {
         fecha: diaStock,
         esStock: true,
+        momento: momentoDe(stockInicial).toISOString(),
         combustible: null,
         combTurbo: null,
         consumo: null,
@@ -238,9 +345,12 @@ export const getAll = async (req, res) => {
       .map(([id, r]) => ({ id, ...r, ajuste: redondear(r.teorico - r.medido) }))
       .filter((r) => r.ajuste !== 0)
       .sort((a, b) => a.hasta.localeCompare(b.hasta));
+    // Van arriba del corte del stock inicial: las auditorías de antes no
+    // tienen resultado.
+    const inicio = ordenadas.findIndex((f) => f.esStock) + 1;
     for (const r of ajustes) {
       const dia = diaArgentina(r.hasta);
-      const despues = ordenadas.findIndex((f) => f.fecha > dia);
+      const despues = ordenadas.findIndex((f, i) => i >= inicio && f.fecha > dia);
       ordenadas.splice(despues === -1 ? ordenadas.length : despues, 0, {
         fecha: dia,
         esAjuste: true,
@@ -278,12 +388,22 @@ export const getDetalle = async (req, res) => {
     if (!tipo) return;
     if (!fecha) return res.status(400).json({ error: "Falta la fecha" });
 
-    const partes = await ParteDiario.find({ ...(await filtroConsumos(campo, tipo)), fecha: dia(fecha) })
-      .select("persona cc tarea turbo combustible combTurbo provisorio")
+    let partes = await ParteDiario.find({ ...(await filtroConsumos(campo, tipo)), fecha: dia(fecha) })
+      .select("persona cc tarea turbo combustible combTurbo provisorio combustibleEn createdAt")
       .populate("persona", "apellidoNombre")
       .populate("cc", "cc descripcion")
       .populate("tarea", "tarea")
       .lean();
+    // ?lado=antes|despues (07/12/2026): solo los partes de ese lado del corte
+    // del stock inicial, como el renglón de la planilla que se abrió.
+    if (req.query.lado === "antes" || req.query.lado === "despues") {
+      const stock = await StockInicialGasoil.findOne({ campo, tipo: filtroTipo(tipo) }).select("momento updatedAt").lean();
+      if (stock) {
+        const corte = momentoDe(stock).getTime();
+        const despues = (p) => new Date(p.combustibleEn ?? p.createdAt).getTime() > corte;
+        partes = partes.filter((p) => despues(p) === (req.query.lado === "despues"));
+      }
+    }
 
     const filas = partes
       .map((p) => ({
@@ -455,11 +575,10 @@ const redondear = (n) => Math.round(n * 100) / 100;
  *   día. El encargado se ocupa de que antes de la foto esté todo cargado.
  *   El momento de un consumo es su `combustibleEn` (o createdAt en los partes
  *   de antes) y el de un ingreso, su createdAt.
- * - El stock inicial es un punto de partida: lo que hay en el tanque al
- *   cierre del día de su fecha (28/10/2026; antes, el momento en que se
- *   cargaba). Entra todo lo de los días siguientes, se haya escrito antes o
- *   después de cargarlo; lo de ese día o antes no cuenta. Las auditorías
- *   siguientes cortan por el momento, como siempre.
+ * - El stock inicial corta igual que una auditoría (07/12/2026): entra lo
+ *   escrito después de cargarlo, sea del día que sea (movimientosDesde).
+ *   Entre el 28/10 y el 07/12/2026 era lo que había al cierre de su día y
+ *   entraban los días siguientes.
  * - Las cargadas antes del stock inicial, o sin stock inicial, no tienen
  *   resultado.
  *
@@ -473,25 +592,11 @@ const resultadosAuditorias = async (campo, tipo, auditorias) => {
     .lean();
   const resultados = new Map();
   if (!stockInicial) return resultados;
-  // Los cargados antes del 27/10/2026 no tienen momento: el último cambio.
-  const momentoStock = new Date(stockInicial.momento ?? stockInicial.updatedAt);
+  const momentoStock = momentoDe(stockInicial);
 
-  // Uno por uno, con su momento: de los días posteriores al del stock
-  // inicial. Cada tanque con sus consumos (27/10/2026: el Infinia, solo la
-  // retro).
-  const [partes, ingresos] = await Promise.all([
-    ParteDiario.find({ ...(await filtroConsumos(campo, tipo)), fecha: { $gt: stockInicial.fecha } })
-      .select("combustible combTurbo combustibleEn createdAt")
-      .lean(),
-    IngresoGasoil.find({ campo, tipo: filtroTipo(tipo), fecha: { $gt: stockInicial.fecha } })
-      .select("litros createdAt")
-      .lean(),
-  ]);
-  const consumos = partes.map((p) => ({
-    momento: new Date(p.combustibleEn ?? p.createdAt).getTime(),
-    litros: (p.combustible || 0) + (p.combTurbo || 0),
-  }));
-  const entradas = ingresos.map((i) => ({ momento: new Date(i.createdAt).getTime(), litros: i.litros || 0 }));
+  // Uno por uno, con su momento: lo escrito después del stock inicial. Cada
+  // tanque con sus consumos (27/10/2026: el Infinia, solo la retro).
+  const { consumos, entradas } = await movimientosDesde(campo, tipo, momentoStock);
   // Lo escrito después de `desde` y hasta `hasta`, incluido.
   const suma = (lista, desde, hasta) =>
     lista.filter((x) => x.momento > desde && x.momento <= hasta).reduce((t, x) => t + x.litros, 0);
@@ -505,11 +610,10 @@ const resultadosAuditorias = async (campo, tipo, auditorias) => {
     .filter((a) => a.corte > momentoStock)
     .sort((a, b) => a.corte - b.corte);
 
-  // Desde el stock inicial entra todo lo de los días siguientes, sin mirar
-  // cuándo se escribió: el corte de partida no deja nada afuera.
+  // Desde el stock inicial entra lo escrito después de cargarlo (07/12/2026).
   let partida = {
     litros: stockInicial.litros,
-    corte: -Infinity,
+    corte: momentoStock.getTime(),
     desde: momentoStock.toISOString(),
     origen: "stock inicial",
   };
@@ -558,9 +662,12 @@ export const getAuditorias = async (req, res) => {
         ...a,
         cargas: cargasVisibles(req, a).map((c) => {
           const carga = { ...c, tipo: tipoDe(c) };
-          return conResultado
-            ? { ...carga, resultado: porTanque[`${c.campo}-${carga.tipo}`]?.get(String(a._id)) ?? null }
-            : carga;
+          // El comentario (07/12/2026) habla del resultado: lo ve quien lo ve.
+          if (!conResultado) {
+            const { comentario, comentadoPor, comentadoEn, ...resto } = carga; // eslint-disable-line no-unused-vars
+            return resto;
+          }
+          return { ...carga, resultado: porTanque[`${c.campo}-${carga.tipo}`]?.get(String(a._id)) ?? null };
         }),
       }))
     );
@@ -686,6 +793,42 @@ export const fotoAuditoria = async (req, res) => {
     ).lean();
     if (!auditoria) return res.status(404).json({ error: "Auditoría no encontrada" });
     res.json({ ...auditoria, cargas: cargasVisibles(req, auditoria) });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+};
+
+// Quién escribe el comentario de una auditoría (07/12/2026): el gerente, el
+// comprador y Nacho. Copia de editaComentarios en
+// TableroFront/src/components/compras/GasoilAuditorias.jsx.
+const comentaAuditoria = (usuario) =>
+  ["gerente", "comprador"].includes(usuario?.rol) || (usuario?.rol === "superadmin" && usuario?.usuario === "nacho");
+
+// La conclusión o comentario de un tanque en una auditoría (07/12/2026).
+// Vacío, se borra.
+export const comentarAuditoria = async (req, res) => {
+  try {
+    const { id, campo } = req.params;
+    if (!campoValido(campo, res)) return;
+    const tipo = tipoValido(campo, req.query.tipo, res);
+    if (!tipo) return;
+    if (!comentaAuditoria(req.usuario)) {
+      return res.status(403).json({ error: "El comentario lo escriben solo el gerente, el comprador y Nacho" });
+    }
+    const comentario = texto(req.body.comentario);
+    const auditoria = await AuditoriaGasoil.findOneAndUpdate(
+      filtroCarga(id, campo, tipo),
+      {
+        $set: {
+          "cargas.$.comentario": comentario,
+          "cargas.$.comentadoPor": comentario ? req.usuario?.nombre || req.usuario?.usuario || "" : "",
+          "cargas.$.comentadoEn": comentario ? new Date() : null,
+        },
+      },
+      { returnDocument: "after" }
+    ).lean();
+    if (!auditoria) return res.status(404).json({ error: "Auditoría no encontrada" });
+    res.json({ ok: true });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }

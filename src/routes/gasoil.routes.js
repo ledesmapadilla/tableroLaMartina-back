@@ -13,6 +13,7 @@ import {
   cargarAuditoria,
   borrarAuditoria,
   fotoAuditoria,
+  comentarAuditoria,
   getAuditoriasPendientes,
   getStockInicial,
   guardarStockInicial,
@@ -42,6 +43,7 @@ router.get("/auditorias/pendientes", getAuditoriasPendientes);
 router.post("/auditorias", pedirAuditoria);
 router.put("/auditorias/:id/:campo", cargarAuditoria);
 router.put("/auditorias/:id/:campo/foto", fotoAuditoria);
+router.put("/auditorias/:id/:campo/comentario", comentarAuditoria);
 router.delete("/auditorias/:id", borrarAuditoria);
 
 // El stock inicial de cada campo, arriba de las auditorías.

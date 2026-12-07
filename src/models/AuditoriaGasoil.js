@@ -34,6 +34,12 @@ const CargaSchema = new Schema(
     // en esta auditoría; los de después, en la siguiente. Corregirla no lo
     // mueve. Las de antes no lo tienen: usan fechaCarga.
     corte: { type: Date, default: null },
+    // La conclusión o comentario sobre el resultado (07/12/2026). Lo escriben
+    // solo el gerente, el comprador y Nacho (comentaAuditoria en
+    // controllers/gasoil.controller.js).
+    comentario: { type: String, trim: true, default: "" },
+    comentadoPor: { type: String, trim: true, default: "" },
+    comentadoEn: { type: Date, default: null },
   },
   { _id: false }
 );
