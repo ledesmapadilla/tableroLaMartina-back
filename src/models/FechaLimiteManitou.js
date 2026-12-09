@@ -21,3 +21,7 @@ export default model("FechaLimiteManitou", FechaLimiteManitouSchema);
 // La de cada tolva (31/10/2026). La total de las tolvas no va acá: es la de
 // Tolvas › General, en FechaLimiteEscaleras.
 export const FechaLimiteTolva = model("FechaLimiteTolva", FechaLimiteManitouSchema.clone());
+
+// La de cada colectivo (09/12/2026). La total es la de Colectivos › General,
+// en FechaLimiteEscaleras.
+export const FechaLimiteColectivo = model("FechaLimiteColectivo", FechaLimiteManitouSchema.clone());

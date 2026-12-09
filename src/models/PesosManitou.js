@@ -19,3 +19,6 @@ export default model("PesosManitou", PesosManitouSchema);
 
 // Los de las tolvas (31/10/2026), con sus propios % por cosecha.
 export const PesosTolva = model("PesosTolva", PesosManitouSchema.clone());
+
+// Los de los colectivos (09/12/2026), igual que las tolvas.
+export const PesosColectivo = model("PesosColectivo", PesosManitouSchema.clone());

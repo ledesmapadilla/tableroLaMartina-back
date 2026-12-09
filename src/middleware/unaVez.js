@@ -37,7 +37,30 @@ const responderCopia = (res, envio) =>
  * Igual que el registro, todo se resuelve antes de mandar la respuesta
  * (en Vercel lo que queda corriendo después se puede perder).
  */
+// Lo borrado se olvida (09/12/2026): si se borra lo que se acaba de dar de
+// alta y se vuelve a cargar igual, es un alta nueva, no un reintento. Antes
+// el segundo envío recibía la respuesta del primero y no se guardaba (las
+// escaleras nuevas de quiroga, 09/12/2026). Se borra el envío cuya respuesta
+// tiene el _id de lo borrado; la ventana es corta, así que son pocos.
+const ID = /^[0-9a-f]{24}$/i;
+const olvidarBorrado = (req, res, next) => {
+  const id = req.originalUrl.split("?")[0].split("/").pop();
+  if (!ID.test(id)) return next();
+  const enviar = res.send.bind(res);
+  let anotado = false;
+  res.send = (cuerpo) => {
+    if (anotado || res.statusCode >= 400) return enviar(cuerpo);
+    anotado = true;
+    res.locals.anotarAntes = EnvioReciente.deleteMany({ cuerpo: { $regex: `"_id":"${id}"` } }).catch((error) =>
+      console.error("No se pudo olvidar el envío:", error.message)
+    );
+    return enviar(cuerpo);
+  };
+  next();
+};
+
 export const unaVez = async (req, res, next) => {
+  if (req.method === "DELETE") return olvidarBorrado(req, res, next);
   if (req.method !== "POST") return next();
   const ruta = req.originalUrl.split("?")[0];
   if (NO_SON_ALTAS.some((re) => re.test(ruta))) return next();

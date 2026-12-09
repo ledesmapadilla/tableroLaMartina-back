@@ -17,8 +17,8 @@ import KilometroColectivo from "../models/KilometroColectivo.js";
 import { registrarAlta, registrarCambios, registrarBaja } from "./historialtractor.controller.js";
 import { esEquipo, grupoDeEquipo, flotaDeEquipo, cuentaKm } from "../catalogos/equipos.js";
 import { contarRenombre, aplicarRenombre, esCodigoFijo } from "../services/renombrarCC.service.js";
-import { sincronizarTolvas } from "./chequeossanpablo.controller.js";
-import { EQUIPO_TOLVA } from "../catalogos/tolvas.js";
+import { sincronizarPadron } from "./chequeossanpablo.controller.js";
+import { familiaDeEquipo } from "../catalogos/tolvas.js";
 import mongoose from "mongoose";
 
 // El padrón de CC es la única puerta de entrada (15/09/2026). Un CC cuyo
@@ -238,7 +238,8 @@ export const create = async (req, res) => {
         .status(400)
         .json({ error: `No se pudo agregar a ${pantallaDeEquipo(equipo)}: ${error.message}` });
     }
-    if (equipo === EQUIPO_TOLVA) await sincronizarTolvas();
+    // Una tolva o un colectivo nuevo recibe la plantilla de su General.
+    if (familiaDeEquipo(equipo)) await sincronizarPadron(equipo);
     res.status(201).json(centro);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -336,7 +337,7 @@ export const update = async (req, res) => {
           .json({ error: `No se pudo agregar a ${pantallaDeEquipo(centro.equipo)}: ${error.message}` });
       }
     }
-    if (centro.equipo === EQUIPO_TOLVA && actual.equipo !== EQUIPO_TOLVA) await sincronizarTolvas();
+    if (familiaDeEquipo(centro.equipo) && actual.equipo !== centro.equipo) await sincronizarPadron(centro.equipo);
     res.json(centro);
   } catch (error) {
     res.status(400).json({ error: error.message });

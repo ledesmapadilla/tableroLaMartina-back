@@ -60,6 +60,10 @@ const IngresoSanPabloSchema = new Schema(
     // `ingresadoPor` quién las trae y `cc` el carro en que vienen, o null si
     // no vienen en ninguno ("S/N", 06/10/2026).
     sinCarro: { type: Boolean, default: false },
+    // Un ingreso (sinCarro) que es un carro porta escaleras construido en el
+    // taller (botón "Nuevo carro", 09/12/2026): es la entrada del carro en San
+    // Pablo, sin escaleras (cantidad 0). `ingresadoPor` es quién lo construyó.
+    carroNuevo: { type: Boolean, default: false },
     // En Escaleras: un retiro ("Retiro de escaleras"). `cc` es el carro que se
     // las lleva, `cantidadEscaleras` cuántas e `ingresadoPor` el supervisor.
     retiro: { type: Boolean, default: false },

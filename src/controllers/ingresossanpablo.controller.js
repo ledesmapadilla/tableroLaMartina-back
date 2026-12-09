@@ -3,9 +3,10 @@ import CentroCosto from "../models/CentroCosto.js";
 import FrenteSanPablo from "../models/FrenteSanPablo.js";
 import ResponsablesSanPablo from "../models/ResponsablesSanPablo.js";
 import ReparacionCarroEscaleras from "../models/ReparacionCarroEscaleras.js";
+import EstadoGeneralCarro from "../models/EstadoGeneralCarro.js";
 import FechaLimiteEscaleras, { SOLAPAS_FECHA_LIMITE } from "../models/FechaLimiteEscaleras.js";
 import { esSeccion } from "../catalogos/tolvas.js";
-import { FechaLimiteTolva } from "../models/FechaLimiteManitou.js";
+import { FechaLimiteTolva, FechaLimiteColectivo } from "../models/FechaLimiteManitou.js";
 
 const POPULATE = [
   { path: "cc", select: "cc equipo descripcion" },
@@ -132,7 +133,8 @@ const controlarReparacion = ({ escalerasRotas, escalerasReparadas }) => {
 };
 
 // Lo que se carga en "Estado inicial" (27/10/2026): va como una reparación
-// marcada, así suma a las rotas sin mover escaleras.
+// marcada, así suma a las rotas sin mover escaleras. Desde el 09/12/2026 es
+// el historial del botón Rotas: se cargan las que hagan falta por cosecha.
 const DE_ESTADO_INICIAL = ["fechaIngreso", "escalerasRotas", "observaciones"];
 const controlarEstadoInicial = ({ escalerasRotas }) =>
   escalerasRotas == null ? "Poné cuántas escaleras rotas hay" : null;
@@ -268,9 +270,6 @@ export const create = async (req, res) => {
       const datos = soloCampos(datosDe(req.body), DE_ESTADO_INICIAL);
       const falta = controlarEstadoInicial(datos);
       if (falta) return res.status(400).json({ error: falta });
-      if (await IngresoSanPablo.exists({ cosecha, tipo: ESCALERAS, estadoInicial: true })) {
-        return res.status(400).json({ error: `La cosecha ${cosecha} ya tiene estado inicial` });
-      }
       const deMas = await controlarReparadas(cosecha, datos);
       if (deMas) return res.status(400).json({ error: deMas });
       const ingreso = await IngresoSanPablo.create({
@@ -318,7 +317,11 @@ export const create = async (req, res) => {
     }
     if (req.body.tipo === ESCALERAS && req.body.sinCarro) {
       const datos = soloCampos(datosDe(req.body), DE_SIN_CARRO);
-      if (!(datos.cantidadEscaleras > 0)) return res.status(400).json({ error: "Poné cuántas escaleras entran" });
+      // Un carro puede entrar sin escaleras (09/12/2026): con carro vale 0;
+      // sin carro (S/N) tiene que entrar alguna.
+      if (!(datos.cantidadEscaleras > 0 || (datos.cc && datos.cantidadEscaleras === 0))) {
+        return res.status(400).json({ error: "Poné cuántas escaleras entran" });
+      }
       if (await frenteInexistente(datos.frente)) return res.status(400).json(avisoFrente);
       if (encargadoInvalido(datos.encargado)) return res.status(400).json(avisoEncargado);
       if (await ccInexistente(datos.cc)) return res.status(400).json({ error: "El carro no existe" });
@@ -405,9 +408,16 @@ export const update = async (req, res) => {
         const retirado = await carroYaRetirado(actual.cosecha, datos.cc, actual._id);
         if (retirado) return res.status(400).json({ error: retirado });
       }
+    } else if (actual.tipo === ESCALERAS && actual.carroNuevo) {
+      // El carro nuevo (09/12/2026): la fecha, quién lo construyó y las
+      // observaciones. El número se cambia en Altas › CC.
+      datos = soloCampos(datos, ["fechaIngreso", "ingresadoPor", "observaciones"]);
+      if ("ingresadoPor" in datos && !datos.ingresadoPor) return res.status(400).json({ error: "Poné quién lo construyó" });
     } else if (actual.tipo === ESCALERAS && (actual.nuevas || actual.sinCarro)) {
       datos = soloCampos(datos, actual.sinCarro ? DE_SIN_CARRO : DE_NUEVAS);
-      if ("cantidadEscaleras" in datos && !(datos.cantidadEscaleras > 0)) {
+      // El ingreso de un carro puede ser sin escaleras (09/12/2026).
+      const conCarro = actual.sinCarro && ("cc" in datos ? datos.cc : actual.cc);
+      if ("cantidadEscaleras" in datos && !(datos.cantidadEscaleras > 0 || (conCarro && datos.cantidadEscaleras === 0))) {
         return res.status(400).json({
           error: actual.nuevas ? "Poné cuántas escaleras nuevas son" : "Poné cuántas escaleras entran",
         });
@@ -459,6 +469,16 @@ export const update = async (req, res) => {
   }
 };
 
+// El CC de un carro nuevo que se borra: se va del padrón si nada más lo usa.
+const borrarCCSinUso = async (cc) => {
+  const [ingresos, reparaciones, estados] = await Promise.all([
+    IngresoSanPablo.exists({ cc }),
+    ReparacionCarroEscaleras.exists({ cc }),
+    EstadoGeneralCarro.exists({ carro: cc }),
+  ]);
+  if (!ingresos && !reparaciones && !estados) await CentroCosto.deleteOne({ _id: cc });
+};
+
 export const remove = async (req, res) => {
   try {
     const actual = await IngresoSanPablo.findById(req.params.id);
@@ -471,7 +491,14 @@ export const remove = async (req, res) => {
     if (actual.tipo === CARROS && actual.salida) {
       return res.status(400).json({ error: "Es la salida de un retiro: se borra borrando el retiro en Escaleras" });
     }
+    // Sin estas rotas no puede quedar más reparadas que rotas (09/12/2026).
+    if (actual.tipo === ESCALERAS && actual.estadoInicial) {
+      const deMas = await controlarReparadas(actual.cosecha, {}, actual._id);
+      if (deMas) return res.status(400).json({ error: `No se pueden borrar: ${deMas}` });
+    }
     await actual.deleteOne();
+    // Un carro nuevo se lleva su CC, si no quedó usado en otro lado (09/12/2026).
+    if (actual.carroNuevo && actual.cc) await borrarCCSinUso(actual.cc);
     if (actual.tipo === CARROS) await IngresoSanPablo.deleteMany({ tipo: ESCALERAS, origen: actual._id });
     if (actual.retiro) await IngresoSanPablo.deleteMany({ tipo: CARROS, origen: actual._id, salida: true });
     res.json({ message: "Ingreso eliminado" });
@@ -504,11 +531,12 @@ export const saveFechaLimiteEscaleras = async (req, res) => {
     if (!SOLAPAS_FECHA_LIMITE.includes(solapa)) return res.status(400).json({ error: "Solapa inválida" });
     const fecha = req.body.fecha ? new Date(req.body.fecha) : null;
     if (fecha && Number.isNaN(fecha.getTime())) return res.status(400).json({ error: "Fecha inválida" });
-    // Como en las Manitou, ninguna tolva pasa la fecha total.
-    if (fecha && solapa === "tolvas") {
-      const propias = await FechaLimiteTolva.findOne({ cosecha }).lean();
+    // Como en las Manitou, ninguna tolva (ni ningún colectivo) pasa la fecha total.
+    const propiasDe = { tolvas: [FechaLimiteTolva, "una tolva"], colectivos: [FechaLimiteColectivo, "un colectivo"] }[solapa];
+    if (fecha && propiasDe) {
+      const propias = await propiasDe[0].findOne({ cosecha }).lean();
       if (Object.values(propias?.porManitou ?? {}).some((f) => f && new Date(f) > fecha)) {
-        return res.status(400).json({ error: "Hay una tolva con una fecha límite posterior. Cambiala primero." });
+        return res.status(400).json({ error: `Hay ${propiasDe[1]} con una fecha límite posterior. Cambiala primero.` });
       }
     }
     const doc = await FechaLimiteEscaleras.findOneAndUpdate(

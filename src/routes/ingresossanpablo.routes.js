@@ -37,11 +37,14 @@ import {
   getReunion,
   saveEstadoGeneralCarro,
 } from "../controllers/chequeossanpablo.controller.js";
+import { createCarroNuevo } from "../controllers/carrosnuevos.controller.js";
 
 const router = Router();
 
 // Los frentes, los responsables y los chequeos, antes de las rutas con :id.
 router.get("/frentes", getFrentes);
+// Nuevo carro porta escaleras, hecho en el taller (09/12/2026).
+router.post("/carros-nuevos", createCarroNuevo);
 router.post("/frentes", createFrente);
 router.get("/responsables", getResponsables);
 router.put("/responsables", saveResponsables);
