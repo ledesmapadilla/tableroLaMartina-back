@@ -46,6 +46,7 @@ export const PERMISOS_HOY = {
   "tractores.historial": TODOS,
   "tractores.planilla": TODOS,
   "colectivos.preventivo": TODOS,
+  "colectivos.repuestos": TODOS,
   "colectivos.reparaciones": TODOS,
   "mantenimiento.visitas": TODOS,
   "sanpablo.ingresos": TODOS,

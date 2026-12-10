@@ -374,6 +374,13 @@ const filtroDePartes = (query) => {
   // Certificado de un mes (?periodo=2026-08): además del rango van los partes
   // con fecha posterior al cierre que se dejaron en este mes con una
   // explicación, y salen los del rango que quedaron asignados a otro mes.
+  // Solo algunas tareas (?tareas=id,id): el historial de una actividad del
+  // Dashboard (10/12/2026) pide las suyas y no todo el año del campo.
+  if (typeof query.tareas === "string") {
+    const ids = query.tareas.split(",").filter((id) => mongoose.isValidObjectId(id));
+    filtro.tarea = { $in: ids };
+  }
+
   const { periodo } = query;
   if (typeof periodo === "string" && CLAVE_PERIODO.test(periodo) && filtro.fecha) {
     const rango = filtro.fecha;

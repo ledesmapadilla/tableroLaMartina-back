@@ -54,6 +54,7 @@ const NOMBRES = {
   PresupuestoReparacion: "Presupuesto de reparación",
   Proveedor: "Proveedor",
   Reparacion: "Reparación",
+  RepuestoColectivo: "Repuesto de colectivo",
   RepuestoTractor: "Repuesto",
   Rol: "Rol",
   SanPabloPedido: "Pedido San Pablo",

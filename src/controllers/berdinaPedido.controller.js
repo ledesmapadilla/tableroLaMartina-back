@@ -117,15 +117,17 @@ export const ping = (req, res) => res.json({ ok: true, ts: Date.now() })
 
 export const crear = async (req, res) => {
   try {
-    const { fecha, items } = req.body
+    const { items } = req.body
+    // La fecha del pedido es la del día en que se hace (10/12/2026): la pone
+    // el servidor y no se acepta otra, para que no se pueda cargar un pedido
+    // con fecha atrasada.
+    const fecha = hoyArgentina()
     const titulo = String(req.body.titulo ?? '').trim() || undefined
     // De servicio: la marca va en el pedido y en cada ítem.
     const servicio = req.body.servicio === true || undefined
-    if (!fecha) return res.status(400).json({ error: 'La fecha es obligatoria.' })
-    if (String(fecha).slice(0, 10) > hoyArgentina()) {
-      return res.status(400).json({ error: 'La fecha del pedido no puede ser posterior a hoy.' })
-    }
     if (!items || items.length === 0) return res.status(400).json({ error: 'El pedido debe tener al menos un ítem.' })
+    // Con más de un ítem el título es obligatorio (10/12/2026).
+    if (items.length > 1 && !titulo) return res.status(400).json({ error: 'Un pedido con más de un ítem necesita un título.' })
     for (const item of items) {
       if (!item.nombre_repuesto?.trim()) return res.status(400).json({ error: 'Cada ítem debe tener nombre de repuesto.' })
       if (!item.urgencia) return res.status(400).json({ error: 'Cada ítem debe tener urgencia.' })

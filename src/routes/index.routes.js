@@ -18,6 +18,8 @@ import servicesColectivoRouter from "./servicescolectivo.routes.js";
 import kilometrosColectivoRouter from "./kilometroscolectivo.routes.js";
 import historialTractorRouter from "./historialtractor.routes.js";
 import repuestosTractorRouter from "./repuestostractor.routes.js";
+import repuestosColectivoRouter from "./repuestoscolectivo.routes.js";
+import filtrosCcRouter from "./filtrosCc.routes.js";
 import centrosCostoRouter from "./centroscosto.routes.js";
 import personalRouter from "./personal.routes.js";
 import tareasRouter from "./tareas.routes.js";
@@ -134,6 +136,8 @@ router.use("/services-colectivo", escribirSi(["colectivos.preventivo"]), service
 router.use("/kilometros-colectivo", escribirSi(["colectivos.preventivo"]), kilometrosColectivoRouter);
 router.use("/historial-tractor", escribirSi(["altas.tractores"]), historialTractorRouter);
 router.use("/repuestos-tractor", escribirSi(["tractores.repuestos"]), repuestosTractorRouter);
+router.use("/repuestos-colectivo", escribirSi(["colectivos.repuestos"]), repuestosColectivoRouter);
+router.use("/filtros-cc", filtrosCcRouter);
 router.use(
   "/paradas",
   escribirSi(["camionetas.checklist", "camionetas.tareas", "camionetas.reportar"]),
