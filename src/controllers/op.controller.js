@@ -5,11 +5,39 @@
 import OC from '../models/OC.js'
 import BerdinaPedido from '../models/BerdinaPedido.js'
 import SanPabloPedido from '../models/SanPabloPedido.js'
+import Proveedor from '../models/Proveedor.js'
 
 export const getAll = async (req, res) => {
   try {
     const ocs = await OC.find().sort({ createdAt: -1 }).lean()
     res.json(ocs)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+}
+
+/**
+ * A qué proveedor se le compró cada ítem (12/12/2026): { itemId: razón
+ * social }. Lo usan las tablas de pedidos para la columna del proveedor; antes
+ * bajaban todas las órdenes de pago y todos los proveedores para armarlo en
+ * el navegador. Misma regla que entonces: de la OP más nueva a la más vieja,
+ * y la que se lee última queda.
+ */
+export const proveedoresPorItem = async (req, res) => {
+  try {
+    const [ocs, proveedores] = await Promise.all([
+      OC.find({}, { 'items.itemId': 1, 'items.proveedor': 1 }).sort({ createdAt: -1 }).lean(),
+      Proveedor.find({}, { razonsocial: 1 }).lean(),
+    ])
+    const nombres = new Map(proveedores.map((p) => [String(p._id), p.razonsocial]))
+    const mapa = {}
+    for (const oc of ocs) {
+      for (const it of oc.items || []) {
+        const nombre = nombres.get(String(it.proveedor))
+        if (it.itemId && nombre) mapa[String(it.itemId)] = nombre
+      }
+    }
+    res.json(mapa)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
