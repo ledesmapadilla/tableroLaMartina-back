@@ -1,62 +1,54 @@
 import { Schema, model } from "mongoose";
 
-// Cuánto se guarda el registro (25/10/2026): un año. Lo borra solo Mongo con
-// el índice TTL de `fecha` (se crea con npm run indexes).
-export const DIAS_REGISTRO = 365;
+// Cuánto se guarda el registro: 30 días desde el 14/12/2026 (antes un año),
+// para no llenar la base gratis de Atlas. Lo borra solo Mongo con el índice
+// TTL de `fecha` (se crea con npm run indexes).
+export const DIAS_REGISTRO = 30;
 
-// El antes y el después de un campo, o el documento entero en un alta o una
-// baja. Van como texto JSON: lo que se guarda trae claves con puntos (los
-// permisos de Roles, por ejemplo) que Mongo no acepta como objeto.
-const CampoSchema = new Schema(
-  {
-    campo: { type: String, required: true },
-    antes: { type: String, default: null },
-    despues: { type: String, default: null },
-  },
-  { _id: false }
-);
+// Un campo que cambió. Desde el 14/12/2026 solo el nombre: el antes y el
+// después (y el documento entero de un alta o una baja) se veían en el
+// detalle, que se sacó para que el registro pese menos.
+const CampoSchema = new Schema({ campo: { type: String, required: true } }, { _id: false });
 
-// Un documento tocado por el pedido, en las colecciones que guardan el antes
-// y el después (services/historial.js): partes diarios y gasoil.
+// Un documento tocado por el pedido, en todas las colecciones
+// (services/historial.js). De una lista de subdocumentos va el elemento que
+// cambió: "items › Filtro de aire › precio1".
 const CambioSchema = new Schema(
   {
     modelo: { type: String, required: true },
-    docId: { type: String, default: "" },
     tipo: { type: String, enum: ["alta", "cambio", "baja"], required: true },
     // Los campos que cambiaron (solo en un cambio).
-    campos: { type: [CampoSchema], default: [] },
-    // El documento como quedó (alta) o como estaba (baja).
-    doc: { type: String, default: null },
+    campos: { type: [CampoSchema], default: undefined },
   },
   { _id: false }
 );
 
 /**
  * Quién hizo qué y cuándo (25/10/2026): un renglón por cada alta, cambio o
- * baja que llega a la API, y por cada intento de entrar al sistema. Lo anota
+ * baja que se guardó, y por cada intento de entrar al sistema. Lo anota
  * middleware/registro.js; las lecturas no se anotan.
+ *
+ * Desde el 14/12/2026 sin lo que se mandó, el error, la IP, el método, el
+ * estado ni las pantallas vistas (accion "vista"): solo lo que muestra la
+ * lista del Registro.
  */
-const RegistroCambioSchema = new Schema({
-  fecha: { type: Date, required: true },
-  usuario: { type: String, default: "" },
-  nombre: { type: String, default: "" },
-  rol: { type: String, default: "" },
-  // "vista" (05/11/2026): una pantalla que abrió, la anota el front al navegar.
-  accion: { type: String, enum: ["alta", "cambio", "baja", "login", "vista"], required: true },
-  metodo: { type: String, required: true },
-  // La sección es lo que sigue a /api (partes, gasoil, op…); la ruta, entera.
-  seccion: { type: String, default: "" },
-  ruta: { type: String, default: "" },
-  // En una vista, el nombre de la pantalla para leer (Compras › Gasoil › San Pablo).
-  pantalla: { type: String, default: "" },
-  estado: { type: Number, default: null },
-  ok: { type: Boolean, default: true },
-  error: { type: String, default: "" },
-  // Lo que mandó, sin contraseñas, en texto JSON.
-  datos: { type: String, default: null },
-  cambios: { type: [CambioSchema], default: [] },
-  ip: { type: String, default: "" },
-});
+const RegistroCambioSchema = new Schema(
+  {
+    fecha: { type: Date, required: true },
+    usuario: { type: String, default: "" },
+    nombre: { type: String, default: "" },
+    rol: { type: String, default: "" },
+    accion: { type: String, enum: ["alta", "cambio", "baja", "login"], required: true },
+    // La sección es lo que sigue a /api (partes, gasoil, op…); la ruta, entera.
+    seccion: { type: String, default: "" },
+    ruta: { type: String, default: "" },
+    // Solo en el login: si entró (true) o fue un intento fallido (false).
+    ok: { type: Boolean },
+    cambios: { type: [CambioSchema], default: undefined },
+  },
+  // Sin __v: un renglón no se edita nunca.
+  { versionKey: false }
+);
 
 // El mismo índice sirve para ordenar de lo más nuevo a lo más viejo.
 RegistroCambioSchema.index({ fecha: 1 }, { expireAfterSeconds: DIAS_REGISTRO * 24 * 3600, name: "vence_registro" });

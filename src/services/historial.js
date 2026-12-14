@@ -89,17 +89,64 @@ export const aTexto = (valor) => {
 };
 const ocultar = (campo, valor) => (OCULTO.test(campo) && valor !== undefined && valor !== null ? "•••" : valor);
 
-const diferencias = (antes, despues) => {
+// Una lista de subdocumentos (los ítems de un pedido, su historial): todos
+// con _id. Esas se comparan elemento por elemento.
+const esListaConId = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => x && typeof x === "object" && x._id != null);
+// Cómo se nombra un elemento en el registro: por su nombre si lo tiene.
+const nombreDe = (x, i) => String(x.nombre_repuesto || x.nombre || x.descripcion || x.tarea || `n.º ${i + 1}`).slice(0, 60);
+const MAX_NIVEL = 3;
+
+/**
+ * Los campos que cambiaron entre dos versiones de un documento.
+ *
+ * Una lista de subdocumentos no se guarda entera (14/12/2026): antes, cambiar
+ * un ítem de un pedido anotaba la lista completa dos veces (~5 KB por cambio,
+ * y las largas quedaban cortadas). Ahora va solo el elemento que cambió, y de
+ * él solo sus campos distintos: "items › Filtro de aire › precio1". Un
+ * elemento nuevo o sacado va entero.
+ */
+export const diferencias = (antes, despues, prefijo = "", nivel = 0) => {
   const claves = new Set([...Object.keys(antes || {}), ...Object.keys(despues || {})]);
-  return [...claves]
-    .filter((c) => !IGNORADOS.has(c))
-    .map((campo) => {
-      const a = aTexto(antes?.[campo]);
-      const d = aTexto(despues?.[campo]);
-      if (a === d) return null;
-      return OCULTO.test(campo) ? { campo, antes: aTexto("•••"), despues: aTexto("••• (cambió)") } : { campo, antes: a, despues: d };
-    })
-    .filter(Boolean);
+  const salida = [];
+  for (const campo of claves) {
+    if (IGNORADOS.has(campo)) continue;
+    const nombre = prefijo + campo;
+    const va = antes?.[campo];
+    const vd = despues?.[campo];
+    const a = aTexto(va);
+    const d = aTexto(vd);
+    if (a === d) continue;
+    if (OCULTO.test(campo)) {
+      salida.push({ campo: nombre, antes: aTexto("•••"), despues: aTexto("••• (cambió)") });
+      continue;
+    }
+    const listas = nivel < MAX_NIVEL && (esListaConId(va) || esListaConId(vd)) && [va, vd].every((v) => v == null || esListaConId(v) || (Array.isArray(v) && !v.length));
+    // Una lista que solo creció (el historial de un ítem): van los agregados.
+    const agregados =
+      Array.isArray(va) && Array.isArray(vd) && va.length && vd.length > va.length && va.every((x, i) => aTexto(x) === aTexto(vd[i]))
+        ? vd.slice(va.length)
+        : null;
+    if (agregados) {
+      salida.push({ campo: `${nombre} (se agregó)`, antes: null, despues: aTexto(agregados.map((x) => (x && typeof x === "object" ? sinOcultos(x) : x))) });
+      continue;
+    }
+    if (!listas) {
+      salida.push({ campo: nombre, antes: a, despues: d });
+      continue;
+    }
+    const porIdAntes = new Map((va || []).map((x, i) => [String(x._id), [x, i]]));
+    const porIdDespues = new Map((vd || []).map((x, i) => [String(x._id), [x, i]]));
+    for (const [id, [x, i]] of porIdAntes) {
+      const otro = porIdDespues.get(id);
+      const sub = `${nombre} › ${nombreDe(otro?.[0] || x, otro?.[1] ?? i)}`;
+      if (!otro) salida.push({ campo: sub, antes: aTexto(sinOcultos(x)), despues: null });
+      else salida.push(...diferencias(x, otro[0], `${sub} › `, nivel + 1));
+    }
+    for (const [id, [x, i]] of porIdDespues) {
+      if (!porIdAntes.has(id)) salida.push({ campo: `${nombre} › ${nombreDe(x, i)}`, antes: null, despues: aTexto(sinOcultos(x)) });
+    }
+  }
+  return salida;
 };
 
 const sinOcultos = (doc) =>
@@ -113,12 +160,14 @@ const anotar = (modelo, tipo, antes, despues) => {
   const registro = contexto.getStore();
   if (!registro || SIN_HISTORIAL.has(modelo)) return;
   const nombre = NOMBRES[modelo] || modelo;
-  const docId = String((antes || despues)?._id ?? "");
+  // Desde el 14/12/2026 se anota qué se tocó y, en un cambio, qué campos;
+  // no los valores (el antes y el después, el documento entero): solo se
+  // veían en el detalle, que se sacó para que el registro pese menos.
   if (tipo === "cambio") {
-    const campos = diferencias(antes, despues);
-    if (campos.length) registro.cambios.push({ modelo: nombre, docId, tipo, campos });
+    const campos = [...new Set(diferencias(antes, despues).map((c) => c.campo))].map((campo) => ({ campo }));
+    if (campos.length) registro.cambios.push({ modelo: nombre, tipo, campos });
   } else {
-    registro.cambios.push({ modelo: nombre, docId, tipo, doc: aTexto(sinOcultos(tipo === "alta" ? despues : antes)) });
+    registro.cambios.push({ modelo: nombre, tipo });
   }
 };
 

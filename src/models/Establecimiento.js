@@ -25,10 +25,14 @@ export const CLAVES = ESTABLECIMIENTOS.map((e) => e.clave);
 export const POR_DEFECTO = "caspinchango";
 
 // Campo listo para meter en cualquier schema que se separe por establecimiento.
+//
+// Sin índice propio desde el 14/12/2026: todas las colecciones que lo usan
+// tienen un índice compuesto que empieza por establecimiento, y ese ya sirve
+// para buscar solo por campo. Si una colección nueva lo usa sin un índice así,
+// que lo declare ella.
 export const campoEstablecimiento = {
   type: String,
   enum: CLAVES,
   required: true,
   default: POR_DEFECTO,
-  index: true,
 };
