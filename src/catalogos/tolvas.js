@@ -15,6 +15,7 @@ import { SECCION_GENERAL, SECCIONES_MANITOU } from "./manitous.js";
 //  - prefijo  lo que va antes del id del CC en la sección de cada unidad.
 //  - sistemas sus tarjetas. Igual que en el front (utils/sistemasManitou.js).
 //  - solapa   su fecha límite total en FechaLimiteEscaleras.
+//  - sinCC    los CC de su equipo que no son unidades (opcional).
 export const SISTEMAS_TOLVA = ["balde", "mastil", "cilindros", "perno-central", "sistema-hidraulico", "pintura"];
 // Las del checklist de mantenimiento de los colectivos (Mercedes Benz 1418).
 // Electricidad y Carrocería separadas desde el 09/12/2026.
@@ -42,7 +43,29 @@ export const FAMILIA_COLECTIVOS = {
   solapa: "colectivos",
 };
 
-export const FAMILIAS_PADRON = [FAMILIA_TOLVAS, FAMILIA_COLECTIVOS];
+// Los carros porta escaleras (14/12/2026), igual que los colectivos, con una
+// sola tarjeta: Reparación. Sin el "S/N" (`sinCC`): no es un carro.
+export const SISTEMAS_CARRO_ESCALERAS = ["reparacion"];
+
+export const FAMILIA_CARROS_ESCALERAS = {
+  id: "carros-escaleras",
+  nombre: "Carro",
+  equipo: "Carro porta escaleras",
+  grupo: "Carros porta escaleras",
+  general: "carros-escaleras-general",
+  prefijo: "carro",
+  sistemas: SISTEMAS_CARRO_ESCALERAS,
+  solapa: "carros",
+  sinCC: ["S/N"],
+};
+
+export const FAMILIAS_PADRON = [FAMILIA_TOLVAS, FAMILIA_COLECTIVOS, FAMILIA_CARROS_ESCALERAS];
+
+// Las unidades de una familia en el padrón de CC (para CentroCosto.find).
+export const filtroPadron = (familia) => ({
+  equipo: familia.equipo,
+  ...(familia.sinCC && { cc: { $nin: familia.sinCC } }),
+});
 
 // Los de antes, para lo que sigue hablando de tolvas.
 export const EQUIPO_TOLVA = FAMILIA_TOLVAS.equipo;

@@ -22,3 +22,6 @@ export const PesosTolva = model("PesosTolva", PesosManitouSchema.clone());
 
 // Los de los colectivos (09/12/2026), igual que las tolvas.
 export const PesosColectivo = model("PesosColectivo", PesosManitouSchema.clone());
+
+// Los de los carros porta escaleras (14/12/2026): una sola tarjeta, Reparación.
+export const PesosCarroEscaleras = model("PesosCarroEscaleras", PesosManitouSchema.clone());

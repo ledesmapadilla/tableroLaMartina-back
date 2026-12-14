@@ -14,7 +14,11 @@ export default class Server {
   }
 
   middleware() {
-    this.app.use(cors());
+    // El front llama directo al back desde el 14/12/2026 (antes pasaba por el
+    // reenvío de su vercel.json). El navegador pregunta antes con un OPTIONS
+    // por cada dirección y Vercel cuenta cada uno como pedido: maxAge le dice
+    // que guarde la respuesta 2 horas (lo más que guarda Chrome).
+    this.app.use(cors({ maxAge: 7200 }));
     // 4 MB y no los 100 kB de fábrica (05/11/2026): la tabla de Contable llega
     // entera, con todas las filas del Excel del mes. Vercel corta en 4,5 MB.
     this.app.use(express.json({ limit: "4mb" }));

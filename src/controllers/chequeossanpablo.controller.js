@@ -6,8 +6,12 @@ import OC from "../models/OC.js";
 import CentroCosto from "../models/CentroCosto.js";
 import EstadoIngresoManitou from "../models/EstadoIngresoManitou.js";
 import EstadoManitou, { ESTADOS_MANITOU } from "../models/EstadoManitou.js";
-import PesosManitou, { PesosTolva, PesosColectivo } from "../models/PesosManitou.js";
-import FechaLimiteManitou, { FechaLimiteTolva, FechaLimiteColectivo } from "../models/FechaLimiteManitou.js";
+import PesosManitou, { PesosTolva, PesosColectivo, PesosCarroEscaleras } from "../models/PesosManitou.js";
+import FechaLimiteManitou, {
+  FechaLimiteTolva,
+  FechaLimiteColectivo,
+  FechaLimiteCarroEscaleras,
+} from "../models/FechaLimiteManitou.js";
 import FechaLimiteEscaleras from "../models/FechaLimiteEscaleras.js";
 import EstadoGeneralCarro from "../models/EstadoGeneralCarro.js";
 import {
@@ -27,6 +31,7 @@ import {
   idDeSeccion,
   seccionDeUnidadPadron,
   seccionesDeFamilia,
+  filtroPadron,
 } from "../catalogos/tolvas.js";
 
 // Las tablas de cada sistema de las Manitous (06/10/2026). Desde el
@@ -79,7 +84,7 @@ const SOLO_UNIDAD = "General es la plantilla: esto se hace en cada unidad";
 const unidadesDe = async (general) => {
   const familia = familiaDeSeccion(general.seccion);
   if (!familia) return UNIDADES_MANITOU.map((nro) => ({ seccion: seccionDeUnidad(nro), cc: nro }));
-  return (await CentroCosto.find({ equipo: familia.equipo }).select("cc").lean()).map((c) => ({
+  return (await CentroCosto.find(filtroPadron(familia)).select("cc").lean()).map((c) => ({
     seccion: seccionDeUnidadPadron(familia, c._id),
     cc: c.cc,
   }));
@@ -695,7 +700,7 @@ export const saveEstadoIngreso = async (req, res) => {
 // tolvas o de las 5 Manitou. Queda fijo, no se corre si otra sale, y no se repite.
 const totalEspera = async (seccion) => {
   const familia = familiaDeSeccion(seccion);
-  return familia ? CentroCosto.countDocuments({ equipo: familia.equipo }) : UNIDADES_MANITOU.length;
+  return familia ? CentroCosto.countDocuments(filtroPadron(familia)) : UNIDADES_MANITOU.length;
 };
 
 export const getEstadosManitou = async (req, res) => {
@@ -879,8 +884,9 @@ export const saveEstadoManitou = async (req, res) => {
 // 0 o más, y que sumen 100.
 // Las tolvas van aparte (31/10/2026): ?familia=tolvas, o familia en el cuerpo.
 // Los colectivos igual (09/12/2026): familia=colectivos.
-const PESOS = { tolvas: PesosTolva, colectivos: PesosColectivo };
-const FECHAS = { tolvas: FechaLimiteTolva, colectivos: FechaLimiteColectivo };
+// Y los carros porta escaleras (14/12/2026): familia=carros-escaleras.
+const PESOS = { tolvas: PesosTolva, colectivos: PesosColectivo, "carros-escaleras": PesosCarroEscaleras };
+const FECHAS = { tolvas: FechaLimiteTolva, colectivos: FechaLimiteColectivo, "carros-escaleras": FechaLimiteCarroEscaleras };
 const modeloPesos = (fuente) => PESOS[familiaDe(fuente)?.id] ?? PesosManitou;
 
 const pesosComoObjeto = (doc) => Object.fromEntries(doc?.pesos ? Object.entries(doc.pesos) : []);

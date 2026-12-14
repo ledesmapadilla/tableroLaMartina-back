@@ -6,7 +6,7 @@ import ReparacionCarroEscaleras from "../models/ReparacionCarroEscaleras.js";
 import EstadoGeneralCarro from "../models/EstadoGeneralCarro.js";
 import FechaLimiteEscaleras, { SOLAPAS_FECHA_LIMITE } from "../models/FechaLimiteEscaleras.js";
 import { esSeccion } from "../catalogos/tolvas.js";
-import { FechaLimiteTolva, FechaLimiteColectivo } from "../models/FechaLimiteManitou.js";
+import { FechaLimiteTolva, FechaLimiteColectivo, FechaLimiteCarroEscaleras } from "../models/FechaLimiteManitou.js";
 
 const POPULATE = [
   { path: "cc", select: "cc equipo descripcion" },
@@ -532,7 +532,11 @@ export const saveFechaLimiteEscaleras = async (req, res) => {
     const fecha = req.body.fecha ? new Date(req.body.fecha) : null;
     if (fecha && Number.isNaN(fecha.getTime())) return res.status(400).json({ error: "Fecha inválida" });
     // Como en las Manitou, ninguna tolva (ni ningún colectivo) pasa la fecha total.
-    const propiasDe = { tolvas: [FechaLimiteTolva, "una tolva"], colectivos: [FechaLimiteColectivo, "un colectivo"] }[solapa];
+    const propiasDe = {
+      tolvas: [FechaLimiteTolva, "una tolva"],
+      colectivos: [FechaLimiteColectivo, "un colectivo"],
+      carros: [FechaLimiteCarroEscaleras, "un carro"],
+    }[solapa];
     if (fecha && propiasDe) {
       const propias = await propiasDe[0].findOne({ cosecha }).lean();
       if (Object.values(propias?.porManitou ?? {}).some((f) => f && new Date(f) > fecha)) {

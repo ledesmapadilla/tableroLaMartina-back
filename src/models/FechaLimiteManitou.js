@@ -25,3 +25,7 @@ export const FechaLimiteTolva = model("FechaLimiteTolva", FechaLimiteManitouSche
 // La de cada colectivo (09/12/2026). La total es la de Colectivos › General,
 // en FechaLimiteEscaleras.
 export const FechaLimiteColectivo = model("FechaLimiteColectivo", FechaLimiteManitouSchema.clone());
+
+// La de cada carro porta escaleras (14/12/2026). La total es la de Reparación
+// carros (solapa "carros" de FechaLimiteEscaleras).
+export const FechaLimiteCarroEscaleras = model("FechaLimiteCarroEscaleras", FechaLimiteManitouSchema.clone());
