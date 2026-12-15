@@ -68,6 +68,10 @@ const ChequeoSanPabloSchema = new Schema(
     // Una breve descripción del ítem (09/10/2026): se carga en General y se
     // copia a las Manitou, como el ítem.
     descripcion: { type: String, trim: true, default: "" },
+    // Una fila sin número en la columna # (15/12/2026, "Reparaciones varias
+    // en motor" de Colectivos): las demás se numeran sin contarla. Se carga
+    // en General y la réplica la copia.
+    sinNumero: { type: Boolean, default: false },
     // En una Manitou, la tarea que no corresponde a esa unidad (10/10/2026,
     // el turbo de la 1101 y la 1102): se ve "NO APLICA" y no se chequea. No
     // sale de General, así que la réplica no la toca.

@@ -45,7 +45,7 @@ import {
 // sus propios sistemas: lo que dice Manitou abajo vale también para ellas.
 // Y desde el 09/12/2026 los colectivos, como las tolvas (FAMILIAS_PADRON).
 
-const SISTEMAS = [
+export const SISTEMAS = [
   "motor",
   "tren-delantero",
   "tren-trasero",
@@ -133,6 +133,7 @@ export const replicar = async (general, unidades = null) => {
       new ChequeoSanPablo({ cosecha: general.cosecha, seccion, sistema: general.sistema, origen: general._id });
     copia.item = general.item;
     copia.descripcion = general.descripcion;
+    copia.sinNumero = Boolean(general.sinNumero);
     // El peso, salvo el que se cambió en la Manitou (pesoPropio).
     if (!copia.pesoPropio) copia.peso = general.peso ?? null;
 
@@ -235,6 +236,27 @@ export const getChequeos = async (req, res) => {
     if (clave.error) return res.status(400).json(clave);
     const filas = await ChequeoSanPablo.find(clave).sort({ createdAt: 1 }).lean();
     res.json(filas.map(conProblemas));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
+
+// GET ?cosecha=&secciones=a,b,c (15/12/2026): las tareas de varias unidades
+// juntas, solo con lo que necesita la cuenta del avance de las tarjetas
+// (utils/avanceManitous.js del front). Antes era un GET de chequeos entero
+// por unidad: 29 para los colectivos, unos 45 en Reparaciones San Pablo.
+export const getChequeosAvance = async (req, res) => {
+  try {
+    const cosecha = Number(req.query.cosecha);
+    if (!Number.isInteger(cosecha)) return res.status(400).json({ error: "Cosecha inválida" });
+    const secciones = [...new Set(limpiar(req.query.secciones).split(",").map(limpiar).filter(Boolean))];
+    if (!secciones.length || secciones.some((s) => !esSeccion(s) && !esSeccionGeneral(s))) {
+      return res.status(400).json({ error: "Sección inválida" });
+    }
+    const filas = await ChequeoSanPablo.find({ cosecha, seccion: { $in: secciones } })
+      .select("-_id seccion sistema peso avance chequeado no_aplica")
+      .lean();
+    res.json(filas);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

@@ -16,6 +16,7 @@ import {
 } from "../controllers/ingresossanpablo.controller.js";
 import {
   getChequeos,
+  getChequeosAvance,
   createChequeo,
   updateChequeo,
   removeChequeo,
@@ -73,6 +74,7 @@ router.get("/reunion", getReunion);
 router.put("/reunion/carros/:carro", saveEstadoGeneralCarro);
 router.get("/chequeos", getChequeos);
 router.get("/chequeos/real", getGastoReal);
+router.get("/chequeos/avance", getChequeosAvance);
 router.post("/chequeos", createChequeo);
 router.put("/chequeos/:id", updateChequeo);
 router.delete("/chequeos/:id", removeChequeo);

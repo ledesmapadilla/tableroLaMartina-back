@@ -16,8 +16,13 @@ import CentroCosto from "../src/models/CentroCosto.js";
 import { replicar } from "../src/controllers/chequeossanpablo.controller.js";
 import { FAMILIA_COLECTIVOS } from "../src/catalogos/tolvas.js";
 
+// La primera de cada tarjeta (15/12/2026; en Motor se llamó "Reparaciones
+// varias en motor"): sin número en la columna # (sinNumero) y con peso 0.
+export const RESUMEN = "Resumen tareas realizadas";
+
 export const CHECKLIST_COLECTIVOS = {
   motor: [
+    RESUMEN,
     "Limpieza de radiador",
     "Controlar pérdidas",
     "Controlar inyección",
@@ -26,12 +31,14 @@ export const CHECKLIST_COLECTIVOS = {
     "Controlar niveles",
   ],
   frenos: [
+    RESUMEN,
     "Controlar cinta de freno y campanas",
     "Controlar pulmones",
     "Controlar flexibles y mangueras",
     "Freno de estacionamiento",
   ],
   "tren-delantero-trasero": [
+    RESUMEN,
     "Controlar punta de eje",
     "Controlar bujes de barra estabilizadora",
     "Controlar perno de elástico",
@@ -40,14 +47,16 @@ export const CHECKLIST_COLECTIVOS = {
     "Controlar extremos de dirección",
   ],
   transmision: [
+    RESUMEN,
     "Controlar aceite de caja",
     "Controlar crucetas de puente de cardan",
     "Controlar puente de cardan",
     "Controlar aceite de diferencial",
     "Controlar rulemanes de ruedas",
   ],
-  electricidad: ["Controlar luces", "Controlar instalación eléctrica"],
+  electricidad: [RESUMEN, "Controlar luces", "Controlar instalación eléctrica"],
   carroceria: [
+    RESUMEN,
     "Controlar piso",
     "Controlar vidrios",
     "Controlar espejo",
@@ -73,7 +82,8 @@ export const cargarChecklist = async (cosecha, { aplicar }) => {
       nuevos++;
       if (!aplicar) continue;
       // De a una y en orden: el orden de las filas es el de createdAt.
-      const fila = await ChequeoSanPablo.create({ cosecha, seccion, sistema, item, descripcion: "" });
+      const sinNumero = item === RESUMEN;
+      const fila = await ChequeoSanPablo.create({ cosecha, seccion, sistema, item, descripcion: "", sinNumero });
       await replicar(fila);
     }
   }

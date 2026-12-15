@@ -11,9 +11,12 @@ import mongoose from "mongoose";
 import ChequeoSanPablo from "../src/models/ChequeoSanPablo.js";
 import { replicar } from "../src/controllers/chequeossanpablo.controller.js";
 import { FAMILIA_COLECTIVOS } from "../src/catalogos/tolvas.js";
+import { RESUMEN } from "./cargarColectivosGeneral.js";
 
 export const PESOS_COLECTIVOS = {
   motor: {
+    // Sin peso: no suma ni resta al avance de la tarjeta (15/12/2026).
+    [RESUMEN]: 0,
     "Limpieza de radiador": 15,
     "Controlar pérdidas": 20,
     "Controlar inyección": 25,
@@ -22,12 +25,14 @@ export const PESOS_COLECTIVOS = {
     "Controlar niveles": 10,
   },
   frenos: {
+    [RESUMEN]: 0,
     "Controlar cinta de freno y campanas": 40,
     "Controlar pulmones": 25,
     "Controlar flexibles y mangueras": 20,
     "Freno de estacionamiento": 15,
   },
   "tren-delantero-trasero": {
+    [RESUMEN]: 0,
     "Controlar punta de eje": 20,
     "Controlar bujes de barra estabilizadora": 10,
     "Controlar perno de elástico": 15,
@@ -36,6 +41,7 @@ export const PESOS_COLECTIVOS = {
     "Controlar extremos de dirección": 25,
   },
   transmision: {
+    [RESUMEN]: 0,
     "Controlar aceite de caja": 15,
     "Controlar crucetas de puente de cardan": 25,
     "Controlar puente de cardan": 25,
@@ -43,10 +49,12 @@ export const PESOS_COLECTIVOS = {
     "Controlar rulemanes de ruedas": 20,
   },
   electricidad: {
+    [RESUMEN]: 0,
     "Controlar luces": 40,
     "Controlar instalación eléctrica": 60,
   },
   carroceria: {
+    [RESUMEN]: 0,
     "Controlar piso": 25,
     "Controlar vidrios": 20,
     "Controlar espejo": 10,
