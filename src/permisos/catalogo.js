@@ -18,6 +18,9 @@ const GERENCIA = ["gerente", "superadmin"];
 const CONTABLE = ["superadmin", "gerente", "analista"];
 
 export const PERMISOS_HOY = {
+  // El Dashboard (16/12/2026): nace solo con el superadmin.
+  "dashboard.ver": ["superadmin"],
+
   // Compras
   "compras.pedidos": TODOS,
   "compras.pendientes": TODOS,

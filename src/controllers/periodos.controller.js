@@ -127,44 +127,47 @@ export const getPeriodo = async (req, res) => {
 // Los 12 meses de un año: lo que esté guardado y, para los que nadie tocó
 // todavía, el corte sugerido. La grilla de meses lo pide de una vez en lugar
 // de hacer doce consultas.
+// Los 12 cortes de un año de un campo (16/12/2026, separado para el
+// Dashboard, que filtra Producción por mes de certificación).
+export const periodosDelAnio = async (establecimiento, anio) => {
+  const guardados = await PeriodoCertificado.find({ establecimiento, anio }).lean();
+  const porMes = new Map(guardados.map((p) => [p.mes, p]));
+  // Enero arranca donde cerró diciembre del año anterior, así que ese mes
+  // también entra en la consulta.
+  const diciembrePrevio = await PeriodoCertificado.findOne({
+    establecimiento,
+    anio: anio - 1,
+    mes: 12,
+  }).lean();
+
+  // Los meses se recorren en orden porque cada uno mira el cierre del que
+  // tiene atrás.
+  let anterior = diciembrePrevio;
+  const periodos = Array.from({ length: 12 }, (_, i) => {
+    const mes = i + 1;
+    const guardado = porMes.get(mes);
+    const periodo = guardado
+      ? { ...guardado, guardado: true }
+      : {
+          establecimiento,
+          anio,
+          mes,
+          ...sugerido(anio, mes, anterior),
+          cerrado: false,
+          fechaCierre: null,
+          guardado: false,
+        };
+    anterior = periodo;
+    return periodo;
+  });
+  return periodos;
+};
+
 export const getPeriodosDelAnio = async (req, res) => {
   try {
     const anio = Number(req.params.anio);
     if (!anio) return res.status(400).json({ error: "Año inválido" });
-
-    const establecimiento = delRequest(req);
-    const guardados = await PeriodoCertificado.find({ establecimiento, anio }).lean();
-    const porMes = new Map(guardados.map((p) => [p.mes, p]));
-    // Enero arranca donde cerró diciembre del año anterior, así que ese mes
-    // también entra en la consulta.
-    const diciembrePrevio = await PeriodoCertificado.findOne({
-      establecimiento,
-      anio: anio - 1,
-      mes: 12,
-    }).lean();
-
-    // Los meses se recorren en orden porque cada uno mira el cierre del que
-    // tiene atrás.
-    let anterior = diciembrePrevio;
-    const periodos = Array.from({ length: 12 }, (_, i) => {
-      const mes = i + 1;
-      const guardado = porMes.get(mes);
-      const periodo = guardado
-        ? { ...guardado, guardado: true }
-        : {
-            establecimiento,
-            anio,
-            mes,
-            ...sugerido(anio, mes, anterior),
-            cerrado: false,
-            fechaCierre: null,
-            guardado: false,
-          };
-      anterior = periodo;
-      return periodo;
-    });
-
-    res.json(periodos);
+    res.json(await periodosDelAnio(delRequest(req), anio));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

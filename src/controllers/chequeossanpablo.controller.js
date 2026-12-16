@@ -528,19 +528,29 @@ const crearPedido = async (datos, solicita, grupo) =>
     ],
   }).save();
 
-// POST: un repuesto nuevo, guardado o pedido según `pedir`.
+// POST: un repuesto nuevo, guardado o pedido según `pedir`. En General se
+// copia a cada unidad. Desde el 16/12/2026 también se carga en una unidad:
+// queda solo en ella (sin origen, así la réplica de General no lo toca), con
+// el C.C. de la unidad, y se puede pedir en el momento.
 export const agregarRepuesto = async (req, res) => {
   try {
     const fila = await ChequeoSanPablo.findById(req.params.id);
     if (!fila) return res.status(404).json({ error: "Fila no encontrada" });
-    if (!esGeneral(fila)) return res.status(400).json({ error: SOLO_GENERAL });
-    if (req.body.pedir) return res.status(400).json({ error: SOLO_UNIDAD });
-    const { datos, error } = datosRepuesto(req.body, "");
+    const general = esGeneral(fila);
+    if (general && req.body.pedir) return res.status(400).json({ error: SOLO_UNIDAD });
+    if (fila.no_aplica) return res.status(400).json({ error: "Esa tarea no aplica: no lleva repuestos" });
+    const { datos, error } = datosRepuesto(req.body, general ? "" : await ccDeSeccion(fila.seccion));
     if (error) return res.status(400).json({ error });
 
-    fila.repuestos.push({ ...datos, solicita: limpiar(req.usuario?.nombre) });
+    const solicita = limpiar(req.usuario?.nombre);
+    fila.repuestos.push({ ...datos, solicita });
+    if (!general && req.body.pedir) {
+      const repuesto = fila.repuestos.at(-1);
+      const pedido = await crearPedido(paraPedido(repuesto), solicita, grupoDeSeccion(fila.seccion));
+      Object.assign(repuesto, { pedido: pedido._id, nro_pedido: pedido.nro_pedido, fecha: new Date() });
+    }
     await fila.save();
-    await replicar(fila);
+    if (general) await replicar(fila);
     res.status(201).json(fila);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -608,33 +618,57 @@ export const borrarRepuesto = async (req, res) => {
   }
 };
 
-// ── Gasto real (09/10/2026) ──
-// GET ?cosecha=: los repuestos de las Manitou que se pidieron a Compras, cada
-// uno con lo que se pagó en las órdenes de pago (sin IVA, como la OP). Un
-// pedido comprado en partes tiene más de un ítem de OP: se suman. Lo usa la
-// comparación con el presupuesto, en Manitous › General › Presupuesto.
+// ── Gasto real (09/10/2026; desde el 16/12/2026, los pedidos RA) ──
+// GET ?cosecha=&familia=: lo pagado en las órdenes de pago (sin IVA, como la
+// OP) por los ítems de los pedidos de San Pablo marcados como reparación
+// anual (RA) para esa cosecha (anioReparacion), los cargue quien los cargue:
+// en Compras o desde el checklist.
+// Entran los ítems del grupo de la familia o con el C.C. de una de sus
+// unidades. El sistema solo se conoce en los que salieron del checklist; el
+// resto va a "sin-sistema". Un C.C. que no es de una unidad (Varios) va a la
+// columna "Varios". Un ítem comprado en partes tiene más de un ítem de OP: se
+// suman. Lo usa la comparación con el presupuesto, en General › Presupuesto.
+const SIN_SISTEMA = "sin-sistema";
+// Solo suma lo ya comprado (16/12/2026): los ítems para retirar o retirados.
+const ESTADOS_REAL = new Set(["Para retirar", "Retirado"]);
+const VARIOS = "Varios";
+
 export const getGastoReal = async (req, res) => {
   try {
     const cosecha = Number(req.query.cosecha);
     if (!Number.isInteger(cosecha)) return res.status(400).json({ error: "Cosecha inválida" });
-    const filas = await ChequeoSanPablo.find({
-      cosecha,
-      seccion: seccionesUnidades(req.query),
-      "repuestos.pedido": { $type: "objectId" },
-    })
-      .select("seccion sistema item repuestos")
-      .lean();
-    const pedidos = filas.flatMap((f) => f.repuestos.filter((r) => r.pedido).map((r) => ({ f, r })));
-    const ids = new Set(pedidos.map(({ r }) => String(r.pedido)));
+    const familia = familiaDe(req.query);
+    const grupo = familia?.grupo ?? "Manitou";
+    const unidades = familia
+      ? (await CentroCosto.find(filtroPadron(familia)).select("cc").lean()).map((c) => c.cc)
+      : UNIDADES_MANITOU;
+    const deLaFamilia = (i) => (i.grupo === grupo || unidades.includes(i.cc)) && ESTADOS_REAL.has(i.estado);
 
-    const porPedido = new Map();
-    const ocs = ids.size ? await OC.find({ "items.pedidoId": { $in: [...ids] } }).select("nro_oc_display fecha items").lean() : [];
+    const pedidos = await SanPabloPedido.find({ reparacionAnual: true, anioReparacion: cosecha, "items.estado": { $in: [...ESTADOS_REAL] }, $or: [{ "items.grupo": grupo }, { "items.cc": { $in: unidades } }] })
+      .select("nro_pedido origen servicio reparacionAnual items._id items.nombre_repuesto items.unidad items.cc items.grupo items.estado")
+      .lean();
+    const ids = pedidos.map((p) => p._id);
+
+    // El sistema y el ítem de los que salieron del checklist, por pedido.
+    const delChecklist = new Map();
+    const filas = ids.length
+      ? await ChequeoSanPablo.find({ "repuestos.pedido": { $in: ids } }).select("seccion sistema item repuestos.pedido").lean()
+      : [];
+    for (const f of filas) {
+      for (const r of f.repuestos) if (r.pedido) delChecklist.set(String(r.pedido), f);
+    }
+
+    // Lo pagado, por ítem del pedido.
+    const porItem = new Map();
+    const ocs = ids.length
+      ? await OC.find({ "items.pedidoId": { $in: ids.map(String) } }).select("nro_oc_display fecha items").lean()
+      : [];
     for (const oc of ocs) {
       for (const it of oc.items) {
-        if (!ids.has(it.pedidoId)) continue;
+        if (!it.itemId) continue;
         const total = it.precio_total ?? (it.precio_unitario || 0) * (it.cant || 0);
-        if (!porPedido.has(it.pedidoId)) porPedido.set(it.pedidoId, []);
-        porPedido.get(it.pedidoId).push({
+        if (!porItem.has(it.itemId)) porItem.set(it.itemId, []);
+        porItem.get(it.itemId).push({
           op: oc.nro_oc_display,
           fecha: it.fecha || oc.fecha,
           proveedor: it.proveedor,
@@ -646,19 +680,27 @@ export const getGastoReal = async (req, res) => {
     }
 
     res.json(
-      pedidos.map(({ f, r }) => {
-        const ops = porPedido.get(String(r.pedido)) || [];
-        return {
-          unidad: unidadDeSeccion(f.seccion) ?? r.cc,
-          sistema: f.sistema,
-          item: f.item,
-          repuesto: r._id,
-          nombre_repuesto: r.nombre_repuesto,
-          unidad_medida: r.unidad,
-          nro_pedido: r.nro_pedido,
-          ops,
-          total: ops.reduce((acc, o) => acc + (o.total || 0), 0),
-        };
+      pedidos.flatMap((p) => {
+        const fila = delChecklist.get(String(p._id));
+        return p.items.filter(deLaFamilia).map((i) => {
+          const ops = porItem.get(String(i._id)) || [];
+          const unidadFila = fila ? unidadDeSeccion(fila.seccion) : null;
+          const cc = unidades.includes(i.cc) ? i.cc : unidades.includes(unidadFila) ? unidadFila : VARIOS;
+          return {
+            unidad: cc,
+            sistema: fila?.sistema || SIN_SISTEMA,
+            item: fila?.item || "",
+            repuesto: i._id,
+            nombre_repuesto: i.nombre_repuesto,
+            unidad_medida: i.unidad,
+            nro_pedido: p.nro_pedido,
+            origen: p.origen,
+            servicio: p.servicio,
+            reparacionAnual: p.reparacionAnual,
+            ops,
+            total: ops.reduce((acc, o) => acc + (o.total || 0), 0),
+          };
+        });
       })
     );
   } catch (error) {

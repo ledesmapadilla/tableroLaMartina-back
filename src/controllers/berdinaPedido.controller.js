@@ -101,6 +101,8 @@ export const getHistorialGerencia = async (req, res) => {
           nro_pedido: p.nro_pedido,
           // De servicio: el número lleva una S al final (B-045-S).
           servicio: i.servicio,
+          reparacionAnual: i.reparacionAnual,
+          anioReparacion: i.anioReparacion,
           fecha: p.fecha,
           pedidoId: p._id,
           accionesGerencia: i.historial.filter(h => h.usuario === 'Gerencia'),
@@ -128,6 +130,14 @@ export const crear = async (req, res) => {
     const titulo = String(req.body.titulo ?? '').trim() || undefined
     // De servicio: la marca va en el pedido y en cada ítem.
     const servicio = req.body.servicio === true || undefined
+    // Reparación anual (16/12/2026): igual que servicio, con RA al final.
+    const reparacionAnual = req.body.reparacionAnual === true || undefined
+    // El año de la reparación anual (16/12/2026): el actual o el siguiente.
+    const anioHoy = Number(fecha.slice(0, 4))
+    const anioReparacion = reparacionAnual ? Number(req.body.anioReparacion) : undefined
+    if (reparacionAnual && anioReparacion !== anioHoy && anioReparacion !== anioHoy + 1) {
+      return res.status(400).json({ error: `La reparación anual tiene que ser de ${anioHoy} o ${anioHoy + 1}.` })
+    }
     if (!items || items.length === 0) return res.status(400).json({ error: 'El pedido debe tener al menos un ítem.' })
     // Con más de un ítem el título es obligatorio (10/12/2026).
     if (items.length > 1 && !titulo) return res.status(400).json({ error: 'Un pedido con más de un ítem necesita un título.' })
@@ -139,9 +149,11 @@ export const crear = async (req, res) => {
     const itemsConHistorial = items.map(item => ({
       ...item,
       servicio,
+      reparacionAnual,
+      anioReparacion,
       historial: [{ estado: 'Para analisis', usuario: item.solicita || 'Sistema', nota: 'Pedido creado' }],
     }))
-    const nuevo = await new BerdinaPedido({ fecha, titulo, servicio, items: itemsConHistorial }).save()
+    const nuevo = await new BerdinaPedido({ fecha, titulo, servicio, reparacionAnual, anioReparacion, items: itemsConHistorial }).save()
     res.status(201).json(nuevo)
   } catch (error) {
     res.status(500).json({ error: error.message })

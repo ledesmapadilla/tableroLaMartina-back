@@ -12,6 +12,8 @@ const ocItemSchema = new mongoose.Schema({
   origen:          { type: String },
   // true si el pedido es de servicio (SP-045-S).
   servicio:        { type: Boolean },
+  // true si el pedido es de reparación anual (SP-045-RA).
+  reparacionAnual: { type: Boolean },
   nombre_repuesto: { type: String },
   cant:            { type: Number },
   precio_unitario: { type: Number },

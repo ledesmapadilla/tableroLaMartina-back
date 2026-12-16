@@ -122,7 +122,9 @@ export const registrarLecturaDeReparacion = async (trabajo) => {
   const tractorDoc = await Tractor.findById(trabajo.tractor);
   if (!tractorDoc) return null;
 
-  const fecha = trabajo.fecha ? new Date(trabajo.fecha) : new Date();
+  // El día del avance, si lo hay (16/12/2026); si no, el del reporte.
+  const fechaLectura = trabajo.fechaAvance || trabajo.fecha;
+  const fecha = fechaLectura ? new Date(fechaLectura) : new Date();
   const fechaDia = fecha.toISOString().split("T")[0];
 
   const yaExiste = await HorometroTractor.findOne({

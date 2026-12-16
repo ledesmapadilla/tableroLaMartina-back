@@ -7,6 +7,8 @@ const RepuestoSchema = new Schema(
     // Vacío mientras está solo guardado; con el pedido, ya salió a Compras.
     pedido: { type: Schema.Types.ObjectId, ref: "SanPabloPedido", default: null },
     nro_pedido: { type: Number },
+    // Copia de la marca del pedido (16/12/2026): el número se muestra con RA.
+    reparacionAnual: { type: Boolean, default: undefined },
     nombre_repuesto: { type: String, trim: true, required: true },
     // 0 solo en una Manitou (13/10/2026): no hace falta en esa unidad.
     cant: { type: Number, min: 0, required: true },

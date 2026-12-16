@@ -7,6 +7,10 @@ const TrabajoTractorSchema = new Schema(
     reparacion:  { type: String, default: "" },
     diagnostico: { type: String, default: "" },
     descripcion: { type: String, default: "" },
+    // El avance de la reparación y su fecha (16/12/2026): los carga el taller
+    // en la tarea. Sin valor por defecto: vacíos hasta que se guardan.
+    avance:      { type: String },
+    fechaAvance: { type: Date },
     parte:       { type: String, default: "" },
     urgencia:    { type: String, default: "baja" },
     prioridad:   { type: String, default: "Normal" },

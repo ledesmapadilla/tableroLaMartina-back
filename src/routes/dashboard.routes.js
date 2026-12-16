@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { soloRoles } from "../middleware/auth.js";
 import { mantenimientoMensual } from "../controllers/dashboard.controller.js";
 import { comprasResumen } from "../controllers/dashboardCompras.controller.js";
 import { produccionResumen } from "../controllers/dashboardProduccion.controller.js";
@@ -11,6 +12,6 @@ router.get("/mantenimiento-mensual", mantenimientoMensual);
 router.get("/compras", comprasResumen);
 router.get("/produccion", produccionResumen);
 // Lo consumido en Vercel contra los límites del plan gratis (14/12/2026).
-router.get("/vercel", usoVercel);
+router.get("/vercel", soloRoles("superadmin"), usoVercel);
 
 export default router;

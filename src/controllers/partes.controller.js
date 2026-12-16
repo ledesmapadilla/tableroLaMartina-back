@@ -386,6 +386,16 @@ const filtroDePartes = (query) => {
     const rango = filtro.fecha;
     delete filtro.fecha;
     filtro.$or = [{ periodo }, { fecha: rango, periodo: { $in: [null, ""] } }];
+  } else if (typeof query.periodoAnio === "string" && /^\d{4}$/.test(query.periodoAnio) && filtro.fecha) {
+    // Un año de certificación (?periodoAnio=2026, 16/12/2026): el historial de
+    // una actividad del Dashboard. Igual que un mes: entran los que se dejaron
+    // a mano en algún mes de ese año y salen los del rango asignados a otro.
+    const rango = filtro.fecha;
+    delete filtro.fecha;
+    filtro.$or = [
+      { periodo: new RegExp(`^${query.periodoAnio}-\\d{2}$`) },
+      { fecha: rango, periodo: { $in: [null, ""] } },
+    ];
   }
   return filtro;
 };
@@ -422,7 +432,7 @@ export const getAll = async (req, res) => {
     const partes =
       req.query.resumen === "1"
         ? await consulta
-            .select("fecha persona tarea cantidad cliente turbo cc totalHoras lote lotes terminado repartido pagoDe provisorio combustible combTurbo observacion")
+            .select("fecha persona tarea cantidad cliente turbo cc totalHoras lote lotes terminado repartido pagoDe provisorio combustible combTurbo observacion periodo")
             .populate([
               { path: "persona", select: "apellido apellidoNombre legajo usoInterno" },
               { path: "cc", select: "cc" },

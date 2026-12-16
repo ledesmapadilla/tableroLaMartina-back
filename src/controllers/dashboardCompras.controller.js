@@ -100,7 +100,7 @@ const porMes = (pedidos, anio) => {
 export const comprasResumen = async (req, res) => {
   try {
     const anio = Number(req.query?.anio) || new Date().getFullYear();
-    const campos = { fecha: 1, nro_pedido: 1, titulo: 1, origen: 1, servicio: 1, "items.nombre_repuesto": 1, "items._id": 1, "items.grupo": 1, "items.estado": 1, "items.historial.estado": 1, "items.historial.fecha": 1 };
+    const campos = { fecha: 1, nro_pedido: 1, titulo: 1, origen: 1, servicio: 1, reparacionAnual: 1, "items.nombre_repuesto": 1, "items._id": 1, "items.grupo": 1, "items.estado": 1, "items.historial.estado": 1, "items.historial.fecha": 1 };
     const [berdina, sanPablo, ops] = await Promise.all([
       BerdinaPedido.find({}, campos).lean(),
       SanPabloPedido.find({}, campos).lean(),
@@ -158,6 +158,7 @@ export const comprasResumen = async (req, res) => {
             nro: p.nro_pedido,
             origen: p.origen,
             servicio: p.servicio,
+            reparacionAnual: p.reparacionAnual,
             fecha: p.fecha,
             titulo: p.titulo || (items.length === 1 ? items[0].nombre_repuesto : "Varios"),
             items: items.length,

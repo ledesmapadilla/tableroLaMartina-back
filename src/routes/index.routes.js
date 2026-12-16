@@ -56,7 +56,7 @@ import rolesRouter from "./roles.routes.js";
 import registroRouter from "./registro.routes.js";
 import { registrarVista } from "../controllers/registro.controller.js";
 import { verificarToken, soloRoles } from "../middleware/auth.js";
-import { escribirSi } from "../middleware/permisos.js";
+import { escribirSi, exigirVer } from "../middleware/permisos.js";
 import { registrarCambios } from "../middleware/registro.js";
 import { unaVez } from "../middleware/unaVez.js";
 
@@ -237,7 +237,8 @@ router.post("/registro/vista", registrarVista);
 // El registro de cambios: solo lo mira el superadmin.
 router.use("/registro", soloRoles("superadmin"), registroRouter);
 
-// El Dashboard (30/11/2026): solo lecturas y solo el superadmin.
-router.use("/dashboard", soloRoles("superadmin"), dashboardRouter);
+// El Dashboard (30/11/2026): solo lecturas. Desde el 16/12/2026 pide "Ver"
+// en la tabla de Roles; lo de Vercel sigue siendo solo del superadmin.
+router.use("/dashboard", exigirVer(["dashboard.ver"]), dashboardRouter);
 
 export default router;

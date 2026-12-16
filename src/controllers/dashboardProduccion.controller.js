@@ -1,5 +1,6 @@
 import ParteDiario from "../models/ParteDiario.js";
 import Tarea from "../models/Tarea.js";
+import { periodosDelAnio } from "./periodos.controller.js";
 
 /**
  * La parte de Producción del Dashboard (10/12/2026): por campo (Berdina y San
@@ -26,45 +27,78 @@ const FAMILIAS = [
 ];
 const familiaDe = (nombre) => FAMILIAS.find(([re]) => re.test(nombre))?.[1] || nombre;
 
-// Pulverizado en tancadas (10/12/2026): la nodriza llena a las pulverizadoras,
-// así que sus tancadas y las de las demás cuentan el mismo trabajo dos veces.
-// Deberían dar parecido; como no dan igual, va el promedio de las dos. Si
-// falta una de las dos, va la otra sola.
+// Pulverizado en tancadas: la nodriza llena a las pulverizadoras, así que sus
+// tancadas y las de las demás cuentan el mismo trabajo dos veces. Desde el
+// 16/12/2026 van todas las tancadas menos las de la nodriza (antes, el
+// promedio de las dos).
 const esNodriza = (nombre) => /nodriza/i.test(nombre);
 
 // Las claves internas de cada campo (Berdina es "caspinchango").
 const CAMPOS = { berdina: "caspinchango", sanPablo: "san-pablo" };
 
+const UN_DIA = 24 * 60 * 60 * 1000;
+const dosDigitos = (n) => String(n).padStart(2, "0");
+
+/**
+ * Qué partes entran (16/12/2026): los de la certificación, con sus cortes y
+ * no por mes calendario. Un mes (?mes=1..12) es su período de certificación en
+ * ese campo; sin mes, el año va del inicio de enero al cierre de diciembre.
+ * Igual que la planilla: los partes que alguien dejó a mano en un mes
+ * (`periodo`) van en ese mes y no en el de su fecha.
+ */
+const filtroDeCampo = async (campo, anio, mes) => {
+  const periodos = await periodosDelAnio(campo, anio);
+  const primero = periodos[(mes || 1) - 1];
+  const ultimo = periodos[(mes || 12) - 1];
+  const desde = new Date(primero.desde);
+  const hasta = new Date(ultimo.hasta);
+  const periodo = mes ? `${anio}-${dosDigitos(mes)}` : new RegExp(`^${anio}-\\d{2}$`);
+  return {
+    desde,
+    hasta,
+    match: {
+      establecimiento: campo,
+      tarea: { $ne: null },
+      $or: [
+        { periodo },
+        { fecha: { $gte: desde, $lte: new Date(hasta.getTime() + UN_DIA - 1) }, periodo: { $in: [null, ""] } },
+      ],
+    },
+  };
+};
+
 export const produccionResumen = async (req, res) => {
   try {
     const anio = Number(req.query?.anio) || new Date().getFullYear();
-    const [tareas, grupos] = await Promise.all([
+    const mesPedido = Number(req.query?.mes);
+    const mes = Number.isInteger(mesPedido) && mesPedido >= 1 && mesPedido <= 12 ? mesPedido : null;
+    const filtros = await Promise.all(Object.values(CAMPOS).map((campo) => filtroDeCampo(campo, anio, mes)));
+    const [tareas, ...porCampo] = await Promise.all([
       Tarea.find({}, { tarea: 1, unidad: 1 }).lean(),
-      ParteDiario.aggregate([
-        {
-          $match: {
-            tarea: { $ne: null },
-            fecha: { $gte: new Date(Date.UTC(anio, 0, 1)), $lt: new Date(Date.UTC(anio + 1, 0, 1)) },
-          },
-        },
-        { $group: { _id: { campo: "$establecimiento", tarea: "$tarea" }, cantidad: { $sum: { $ifNull: ["$cantidad", 0] } }, horas: { $sum: "$totalHoras" }, partes: { $sum: 1 } } },
-      ]),
+      ...filtros.map(({ match }) =>
+        ParteDiario.aggregate([
+          { $match: match },
+          { $group: { _id: { campo: "$establecimiento", tarea: "$tarea" }, cantidad: { $sum: { $ifNull: ["$cantidad", 0] } }, horas: { $sum: "$totalHoras" }, partes: { $sum: 1 } } },
+        ])
+      ),
     ]);
     const tareaDe = new Map(tareas.map((t) => [String(t._id), t]));
 
     const resultado = {};
-    for (const [clave, campo] of Object.entries(CAMPOS)) {
+    // El corte de cada campo, para mostrarlo en su tarjeta.
+    const periodos = {};
+    for (const [i, [clave]] of Object.entries(CAMPOS).entries()) {
       const porFamilia = {};
-      for (const g of grupos.filter((x) => x._id.campo === campo)) {
+      periodos[clave] = { desde: filtros[i].desde, hasta: filtros[i].hasta };
+      for (const g of porCampo[i]) {
         const tarea = tareaDe.get(String(g._id.tarea));
         if (!tarea) continue;
         const nombre = tarea.tarea;
         const familia = familiaDe(nombre);
         const unidad = tarea.unidad || "Sin unidad";
-        const f = (porFamilia[`${familia}|${unidad}`] ||= { familia, unidad, cantidad: 0, horas: 0, partes: 0, tareas: [], tareaIds: [], nodriza: 0, resto: 0 });
+        if (familia === "Pulverizado" && unidad === "Tancadas" && esNodriza(nombre)) continue;
+        const f = (porFamilia[`${familia}|${unidad}`] ||= { familia, unidad, cantidad: 0, horas: 0, partes: 0, tareas: [], tareaIds: [] });
         f.cantidad += g.cantidad || 0;
-        if (esNodriza(nombre)) f.nodriza += g.cantidad || 0;
-        else f.resto += g.cantidad || 0;
         f.horas += g.horas || 0;
         f.partes += g.partes;
         f.tareas.push(nombre);
@@ -72,12 +106,6 @@ export const produccionResumen = async (req, res) => {
         f.tareaIds.push(String(g._id.tarea));
       }
       resultado[clave] = Object.values(porFamilia)
-        .map(({ nodriza, resto, ...f }) => {
-          const promedia = f.familia === "Pulverizado" && f.unidad === "Tancadas" && nodriza > 0 && resto > 0;
-          return promedia
-            ? { ...f, cantidad: (nodriza + resto) / 2, nodriza: Math.round(nodriza), resto: Math.round(resto) }
-            : f;
-        })
         .map((f) => ({
           ...f,
           cantidad: Math.round(f.cantidad * 10) / 10,
@@ -88,7 +116,7 @@ export const produccionResumen = async (req, res) => {
         .filter((f) => f.cantidad > 0)
         .sort((a, b) => a.unidad.localeCompare(b.unidad) || b.cantidad - a.cantidad);
     }
-    res.json({ anio, ...resultado });
+    res.json({ anio, mes, periodos, ...resultado });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

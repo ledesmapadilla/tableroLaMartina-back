@@ -3,6 +3,8 @@ import TrabajoTractor from "../models/TrabajoTractor.js";
 import Tractor from "../models/Tractor.js";
 import { registrarLecturaDeReparacion } from "./horometrostractor.controller.js";
 import { validarLectura } from "../services/horometros.service.js";
+import ChequeoSanPablo from "../models/ChequeoSanPablo.js";
+import { UNIDADES_MANITOU, seccionDeUnidad } from "../catalogos/manitous.js";
 
 // Igual que en tractores.controller: el grupo 8 es la maquina fuera de
 // circulacion y no va en ninguna planilla.
@@ -56,6 +58,66 @@ export const getPorTractor = async (req, res) => {
   }
 };
 
+// "AAAA-MM-DD" en Argentina de cuándo se creó un documento, por su _id.
+const fechaDeId = (id) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(
+    new mongoose.Types.ObjectId(id).getTimestamp()
+  );
+
+/**
+ * Las reparaciones de una Manitou en Reparaciones San Pablo, de todas las
+ * cosechas (16/12/2026), para el historial del tractor: cada tarea con su
+ * detalle de reparación cargado. Las reparaciones no tienen fecha propia: se
+ * toma la de la primera que se cargó (la del _id). Un tractor que no es una
+ * Manitou devuelve [].
+ */
+export const getManitouPorTractor = async (req, res) => {
+  try {
+    const { tractorId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(tractorId)) return res.json([]);
+    const tractor = await Tractor.findById(tractorId).select("cc").lean();
+    const unidad = String(tractor?.cc ?? "").replace(/^cc\s*/i, "").trim();
+    if (!UNIDADES_MANITOU.includes(unidad)) return res.json([]);
+
+    const filas = await ChequeoSanPablo.find({
+      seccion: seccionDeUnidad(unidad),
+      "reparaciones.0": { $exists: true },
+    })
+      .select("cosecha sistema item descripcion avance chequeado no_aplica observaciones reparaciones repuestos")
+      .lean();
+
+    const salida = filas.map((f) => ({
+      _id: f._id,
+      cosecha: f.cosecha,
+      sistema: f.sistema,
+      item: f.item,
+      descripcion: f.descripcion,
+      avance: f.avance,
+      chequeado: f.chequeado,
+      observaciones: f.observaciones,
+      reparaciones: f.reparaciones.map(({ _id, detalle, problema, realizado, notas }) => ({
+        _id,
+        fecha: fechaDeId(_id),
+        detalle: detalle || problema,
+        realizado,
+        notas,
+      })),
+      repuestos: (f.repuestos || []).map(({ nombre_repuesto, cant, unidad: u, nro_pedido, pedido }) => ({
+        nombre_repuesto,
+        cant,
+        unidad: u,
+        nro_pedido,
+        pedido: Boolean(pedido),
+      })),
+      fecha: f.reparaciones.map((r) => fechaDeId(r._id)).sort()[0],
+    }));
+    salida.sort((a, b) => b.fecha.localeCompare(a.fecha));
+    res.json(salida);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+};
+
 export const crear = async (req, res) => {
   try {
     let { tractor } = req.body;
@@ -95,7 +157,8 @@ export const actualizar = async (req, res) => {
       const previo = await TrabajoTractor.findById(req.params.id).select("tractor").lean();
       const chequeo = await validarLectura({
         tractor: req.body.tractor || previo?.tractor,
-        fecha: req.body.fecha,
+        // El horómetro se lee el día del avance, si lo hay (16/12/2026).
+        fecha: req.body.fechaAvance || req.body.fecha,
         horometro: req.body.horometro,
         ignorarId: req.params.id,
       });
