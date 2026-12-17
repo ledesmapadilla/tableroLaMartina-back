@@ -1,5 +1,5 @@
 import Rol from "../models/Rol.js";
-import { PERMISOS_HOY } from "./catalogo.js";
+import { PERMISOS_HOY, SOLO_ROLES } from "./catalogo.js";
 
 // Los permisos de cada rol se guardan un rato en memoria para no leer la base
 // en cada pedido. Al guardar desde la pantalla Roles se limpia (en el deploy
@@ -26,6 +26,10 @@ export const permisosDeRol = async (rol) => {
   const doc = await Rol.findOne({ rol }).lean();
   for (const p of doc?.permisos || []) {
     if (p.clave in permisos) permisos[p.clave] = { ver: Boolean(p.ver || p.editar), editar: Boolean(p.editar) };
+  }
+  // Lo que solo pueden tener algunos roles (16/12/2026).
+  for (const [clave, roles] of Object.entries(SOLO_ROLES)) {
+    if (!roles.includes(rol)) permisos[clave] = { ver: false, editar: false };
   }
 
   cache.set(rol, { vence: Date.now() + DURACION_MS, permisos });

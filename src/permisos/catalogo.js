@@ -17,6 +17,14 @@ const SIN_SOLICITANTE = SIN_CELULAR.filter((r) => r !== "solicitante");
 const GERENCIA = ["gerente", "superadmin"];
 const CONTABLE = ["superadmin", "gerente", "analista"];
 
+// Los únicos roles que pueden tener estos permisos, además del superadmin
+// (16/12/2026): aunque se guarde otra cosa en Roles, los demás no los tienen.
+// Igual que `soloRoles` en TableroFront/src/utils/permisosCatalogo.js.
+export const SOLO_ROLES = {
+  "dashboard.ver": ["gerente"],
+  "contable.caja": ["gerente"],
+};
+
 export const PERMISOS_HOY = {
   // El Dashboard (16/12/2026): nace solo con el superadmin.
   "dashboard.ver": ["superadmin"],
