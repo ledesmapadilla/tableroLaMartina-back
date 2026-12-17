@@ -4,7 +4,8 @@ import Tractor from "../models/Tractor.js";
 import { registrarLecturaDeReparacion } from "./horometrostractor.controller.js";
 import { validarLectura } from "../services/horometros.service.js";
 import ChequeoSanPablo from "../models/ChequeoSanPablo.js";
-import { UNIDADES_MANITOU, seccionDeUnidad } from "../catalogos/manitous.js";
+import { UNIDADES_MANITOU, seccionDeUnidad, unidadDeSeccion } from "../catalogos/manitous.js";
+import EstadoManitou from "../models/EstadoManitou.js";
 
 // Igual que en tractores.controller: el grupo 8 es la maquina fuera de
 // circulacion y no va en ninguna planilla.
@@ -187,13 +188,34 @@ export const eliminar = async (req, res) => {
   }
 };
 
+/**
+ * Las Manitou en reparación en San Pablo (16/12/2026): las que en su última
+ * cosecha cargada están marcadas "En reparación" cuentan como paradas, aunque
+ * no tengan un trabajo abierto en la tarjeta de reparaciones. "En espera" no.
+ */
+const manitousEnReparacion = async () => {
+  const estados = await EstadoManitou.find({ seccion: { $in: UNIDADES_MANITOU.map(seccionDeUnidad) } })
+    .select("seccion cosecha estado")
+    .sort({ cosecha: -1 })
+    .lean();
+  const ultimo = new Map();
+  for (const e of estados) if (!ultimo.has(e.seccion)) ultimo.set(e.seccion, e.estado);
+  const ccs = [...ultimo].filter(([, estado]) => estado === "reparacion").map(([seccion]) => unidadDeSeccion(seccion));
+  if (!ccs.length) return [];
+  const tractores = await Tractor.find({ cc: { $in: ccs }, gruppo: { $ne: GRUPPO_EN_DESUSO } }).select("_id").lean();
+  return tractores.map((t) => t._id.toString());
+};
+
 export const getParadosIds = async (req, res) => {
   try {
-    const ids = await TrabajoTractor.distinct("tractor", {
-      estado: { $nin: ESTADOS_TERMINADOS },
-      maquinaParada: true,
-    });
-    res.json(ids.map((id) => id.toString()));
+    const [ids, manitous] = await Promise.all([
+      TrabajoTractor.distinct("tractor", {
+        estado: { $nin: ESTADOS_TERMINADOS },
+        maquinaParada: true,
+      }),
+      manitousEnReparacion(),
+    ]);
+    res.json([...new Set([...ids.map((id) => id.toString()), ...manitous])]);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
