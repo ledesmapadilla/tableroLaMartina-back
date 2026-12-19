@@ -19,6 +19,7 @@
     "renombrar-op": "node --env-file .env scripts/renombrarOCaOP.js",
     "colectivos-patente": "node --env-file .env scripts/colectivosPatenteComoCC.js",
     "equipo-grupo-cc": "node --env-file .env scripts/equipoYGrupoCC.js",
+    "pulverizadoras-flota": "node --env-file .env scripts/pulverizadorasAFlota.js",
     "probar-cloudinary": "node --env-file .env scripts/probarCloudinary.js",
     "inventario-cloudinary": "node --env-file .env scripts/inventarioCloudinary.js",
     "probar-adjunto": "node --env-file .env scripts/probarAdjunto.js",
